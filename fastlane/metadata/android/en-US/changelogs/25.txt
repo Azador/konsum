@@ -1,0 +1,5 @@
+• Editing an entry: category and recurring right in the entry; the article name opens the article page.
+• Unit and pack size apply to the article and all its entries; quantities are converted (e.g. kg ↔ g).
+• New icon for recurring articles.
+• With checked entries hidden, checked articles are suggested again.
+• "Pack" instead of "–" as unit on the article page.
