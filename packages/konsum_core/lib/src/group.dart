@@ -428,10 +428,19 @@ class Group {
   }
 
   /// Vorschläge zum Hinzufügen: Artikel, die zu [query] passen und noch nicht
-  /// auf der Liste stehen, häufig gekaufte zuerst.
-  List<Article> suggestions(String listId, {String query = ''}) {
+  /// auf der Liste stehen, häufig gekaufte zuerst. Mit [includeChecked]
+  /// zählen abgehakte Einträge als nicht auf der Liste – für Nutzer, die sie
+  /// ausblenden; Hinzufügen holt den Eintrag dann zurück.
+  List<Article> suggestions(
+    String listId, {
+    String query = '',
+    bool includeChecked = false,
+  }) {
     final q = query.trim().toLowerCase();
-    final onList = {for (final e in entries(listId)) e.articleId};
+    final onList = {
+      for (final e in entries(listId))
+        if (!includeChecked || !e.checked) e.articleId,
+    };
     final counts = <String, int>{};
     for (final p in purchases) {
       counts[p.articleId] = (counts[p.articleId] ?? 0) + 1;

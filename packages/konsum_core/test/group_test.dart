@@ -177,6 +177,28 @@ void main() {
     },
   );
 
+  test('Vorschläge: abgehakte Einträge nur mit includeChecked', () {
+    final milch = s.alice.createArticle('Milch').id;
+    s.alice.addToList(listId, milch);
+    s.alice.setChecked(listId, milch, true);
+    expect(s.alice.suggestions(listId, query: 'milch'), isEmpty);
+    expect(
+      s.alice
+          .suggestions(listId, query: 'milch', includeChecked: true)
+          .map((a) => a.id),
+      [milch],
+    );
+
+    // Erneut hinzufügen holt den Eintrag zurück, statt einen zweiten anzulegen.
+    s.alice.addToList(listId, milch);
+    final entries = s.alice.entries(listId).where((e) => e.articleId == milch);
+    expect(entries.single.checked, isFalse);
+    expect(
+      s.alice.suggestions(listId, query: 'milch', includeChecked: true),
+      isEmpty,
+    );
+  });
+
   group('Preise', () {
     test('Beim Aufräumen wandert der Preis mit Laden in die Historie', () {
       final famila = s.alice.createShop('Famila').id;
