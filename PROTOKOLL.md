@@ -315,7 +315,7 @@ Beim Löschen einer Liste werden auch ihre Einträge gelöscht.
 |---|---|---|
 | `name` | Text | |
 | `categoryId` | ID \| null | `category` |
-| `defaultUnit` | Einheit \| null | Vorgabe beim Hinzufügen |
+| `defaultUnit` | Einheit \| null | Einheit auf der Liste (Vorgabe beim Hinzufügen, siehe „Einheit und Inhalt“) |
 | `packSize` | Zahl \| null | übliche Packungsgröße, z. B. `500` … |
 | `packUnit` | Einheit \| null | … `g`; nur `g`, `kg`, `ml`, `l`, `pcs` |
 | `autoExcluded` | bool \| null | `true`: von der Automatik für wiederkehrende Artikel ausgenommen |
@@ -354,6 +354,23 @@ Eintrag anlegt, legt also vorher (oder im selben Ereignis) den Artikel an.
 `unit` (Vorgabe: `defaultUnit` des Artikels), `packSize`/`packUnit` (vom
 Artikel), `note`, `price: null`, `basePrice: null`, `checked: false`,
 `_deleted: false`.
+
+**Einheit und Inhalt** gelten für den Artikel und alle seine Einträge als
+ein Wert. Wer `defaultUnit` oder `packSize`/`packUnit` eines Artikels
+ändert, passt im selben Ereignis jeden Eintrag des Artikels mit anderen
+Angaben an (`unit`, `packSize`, `packUnit`; bei Gewicht und Volumen
+`packSize: null`, der Artikel behält seinen Inhalt). Damit Menge und Preis
+stimmen:
+
+- gleiche Einheit, anderer Inhalt: `quantity` bleibt, `basePrice` so, dass
+  der Preis je Einheit gleich bleibt;
+- andere Einheit mit derselben Grundeinheit (z. B. `kg` → `g`, `can` à
+  400 g → `kg`): `quantity` umgerechnet (auf drei Nachkommastellen),
+  `basePrice` bleibt;
+- sonst bleibt `quantity`, `basePrice` wie beim anderen Inhalt.
+
+Ältere Clients ändern nur den Artikel; abweichende Einträge sind deshalb
+erlaubt und gelten so, wie sie dastehen.
 
 **Aufräumen** („abgehakte entfernen“): für jeden abgehakten Eintrag einen
 `purchase` anlegen, bei bekanntem Preis einen `price` anlegen, den Eintrag

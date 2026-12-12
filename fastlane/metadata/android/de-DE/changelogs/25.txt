@@ -1,0 +1,5 @@
+• Eintrag bearbeiten: Kategorie und Wiederkehrend direkt im Eintrag; der Artikelname führt zur Artikelseite.
+• Einheit und Inhalt je Packung gelten für den Artikel und alle seine Einträge; Mengen werden dabei umgerechnet (z. B. kg ↔ g).
+• Neues Symbol für wiederkehrende Artikel.
+• Sind abgehakte Einträge ausgeblendet, werden abgehakte Artikel wieder vorgeschlagen.
+• „Packung“ statt „–“ als Einheit auf der Artikelseite.

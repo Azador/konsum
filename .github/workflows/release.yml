@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag, für den das App-Bundle gebaut wird (z. B. v0.8.2)
+        description: Tag, für den das App-Bundle gebaut wird (z. B. v0.8.3)
         required: true
         type: string
 
@@ -46,11 +46,24 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          # Gradle-Abhängigkeiten aus dem Cache statt frisch von Maven
+          # Central, das Läufe auf GitHub gelegentlich mit 429 abweist. Ein
+          # Tag liest die Caches, die build.yml auf main anlegt.
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      # vodozemac (Rust) wie in build.yml nicht jedes Mal neu übersetzen.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/build/flutter_vodozemac/build
+          key: cargokit-android-${{ hashFiles('app/pubspec.lock') }}
+          restore-keys: cargokit-android-
       - name: Upload-Schlüssel
         env:
           KEYSTORE: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}

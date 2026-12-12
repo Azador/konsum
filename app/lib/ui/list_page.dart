@@ -365,7 +365,13 @@ class _ListPageState extends State<ListPage> {
   Widget _suggestions() {
     final query = parseQuickAdd(_input.text);
     final items = _group
-        .suggestions(widget.listId, query: query.name)
+        .suggestions(
+          widget.listId,
+          query: query.name,
+          // Wer Abgehakte ausblendet, für den sind sie von der Liste
+          // verschwunden; dann sollen sie auch vorgeschlagen werden.
+          includeChecked: !AppScope.of(context).showChecked,
+        )
         .take(12)
         .toList();
     if (items.isEmpty) return const SizedBox.shrink();

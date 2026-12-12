@@ -43,7 +43,9 @@ class _PriceDialogState extends State<_PriceDialog> {
         ? ''
         : formatQuantity(_article!.packSize, null),
   );
-  late String? _unit = _article?.defaultUnit;
+
+  /// Ohne Einheit gilt Packung.
+  late String _unit = _article?.defaultUnit ?? Units.pack;
   late String _packUnit = _article?.packUnit ?? Units.gram;
   late String? _shopId = widget.shopId;
 
@@ -128,7 +130,8 @@ class _PriceDialogState extends State<_PriceDialog> {
               ),
               second: UnitField(
                 value: _unit,
-                onChanged: (u) => setState(() => _unit = u),
+                allowNone: false,
+                onChanged: (u) => setState(() => _unit = u ?? Units.pack),
               ),
             ),
             if (Units.isCount(_unit)) ...[
@@ -140,7 +143,7 @@ class _PriceDialogState extends State<_PriceDialog> {
                     decimal: true,
                   ),
                   decoration: InputDecoration(
-                    labelText: 'Inhalt je ${unitLabel(_unit ?? Units.pack)}',
+                    labelText: 'Inhalt je ${unitLabel(_unit)}',
                     hintText: 'optional',
                     border: const OutlineInputBorder(),
                   ),

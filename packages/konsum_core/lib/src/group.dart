@@ -429,10 +429,19 @@ class Group {
   }
 
   /// Vorschläge zum Hinzufügen: Artikel, die zu [query] passen und noch nicht
-  /// auf der Liste stehen, häufig gekaufte zuerst.
-  List<Article> suggestions(String listId, {String query = ''}) {
+  /// auf der Liste stehen, häufig gekaufte zuerst. Mit [includeChecked]
+  /// zählen abgehakte Einträge als nicht auf der Liste – für Nutzer, die sie
+  /// ausblenden; Hinzufügen holt den Eintrag dann zurück.
+  List<Article> suggestions(
+    String listId, {
+    String query = '',
+    bool includeChecked = false,
+  }) {
     final q = query.trim().toLowerCase();
-    final onList = {for (final e in entries(listId)) e.articleId};
+    final onList = {
+      for (final e in entries(listId))
+        if (!includeChecked || !e.checked) e.articleId,
+    };
     final counts = <String, int>{};
     for (final p in purchases) {
       counts[p.articleId] = (counts[p.articleId] ?? 0) + 1;
@@ -474,6 +483,91 @@ class Group {
 
   List<Change> updateArticle(String id, Map<String, Object?> fields) =>
       _write(Types.article, id, fields);
+
+  /// Setzt Einheit und Inhalt je Einheit eines Artikels und übernimmt sie in
+  /// alle seine Listeneinträge: Für Benutzer ist das ein einziger Wert.
+  /// [unit] null oder [Units.pack] heißt Packung. Bei Gewicht und Volumen
+  /// behält der Artikel seinen bisherigen Inhalt (für den Wechsel zurück),
+  /// die Einträge haben keinen.
+  ///
+  /// Einträge mit anderen Angaben werden angepasst, ohne dass sich Menge
+  /// oder Preis unsinnig verschieben:
+  /// - Gleiche Einheit, anderer Inhalt: Menge und Preis je Einheit bleiben
+  ///   (wie am Regal: die Dose kostet, was sie kostet).
+  /// - Andere Einheit mit derselben Grundeinheit (kg ↔ g, 2 Dosen à 400 g
+  ///   → 0,8 kg): Die Menge wird umgerechnet, der Grundpreis bleibt.
+  /// - Sonst bleiben Menge und Preis je Einheit als Zahl stehen.
+  List<Change> setArticleUnit(
+    String articleId, {
+    String? unit,
+    num? packSize,
+    String? packUnit,
+  }) {
+    final a = article(articleId);
+    if (a == null) return const [];
+    final u = unit ?? Units.pack;
+    final count = Units.isCount(u);
+    final pack = count && packSize != null && packSize > 0 ? packSize : null;
+    final packU = pack == null ? null : packUnit;
+    final changes = <Change>[
+      ..._write(Types.article, articleId, {
+        if ((a.defaultUnit ?? Units.pack) != u)
+          'defaultUnit': u == Units.pack ? null : u,
+        if (count &&
+            (a.packSize != pack || (pack != null && a.packUnit != packU))) ...{
+          'packSize': pack,
+          'packUnit': packU,
+        },
+      }),
+    ];
+    for (final id in replica.ids(Types.entry).toList()) {
+      final f = replica.get(Types.entry, id)!;
+      if (f['articleId'] != articleId) continue;
+      final oldUnit = (f['unit'] as String?) ?? Units.pack;
+      // Wie in [entries]: ohne eigenen Inhalt gilt der des Artikels.
+      final ownPack = f['packSize'] as num?;
+      final oldPack = Units.isCount(oldUnit) ? ownPack ?? a.packSize : null;
+      final oldPackU = Units.isCount(oldUnit)
+          ? (ownPack != null ? f['packUnit'] as String? : a.packUnit)
+          : null;
+      if (oldUnit == u &&
+          oldPack == pack &&
+          (pack == null || oldPackU == packU)) {
+        continue;
+      }
+      final quantity = f['quantity'] as num?;
+      final basePrice = f['basePrice'] as num?;
+      BaseAmount one(String unit, num? size, String? sizeUnit) => baseAmount(
+        quantity: 1,
+        unit: unit,
+        packSize: size,
+        packUnit: sizeUnit,
+      )!;
+      final before = one(oldUnit, oldPack, oldPackU);
+      final after = one(u, pack, packU);
+      num? newQuantity = quantity;
+      num? newBase = basePrice;
+      if (oldUnit != u && before.unit == after.unit) {
+        if (quantity != null) {
+          newQuantity =
+              (quantity * before.amount / after.amount * 1000).round() / 1000;
+        }
+      } else if (basePrice != null && after.amount > 0) {
+        // Preis je Einheit bleibt: Grundpreis × Grundeinheiten je Einheit.
+        newBase = basePrice * before.amount / after.amount;
+      }
+      changes.addAll(
+        _write(Types.entry, id, {
+          if (oldUnit != u) 'unit': u,
+          'packSize': pack,
+          'packUnit': packU,
+          if (newQuantity != quantity) 'quantity': newQuantity,
+          if (newBase != basePrice) 'basePrice': newBase,
+        }),
+      );
+    }
+    return changes;
+  }
 
   /// Entfernt den Artikel endgültig, samt Barcodes, Listeneinträgen,
   /// Käufen, Preishistorie und gelernten Bonnamen.

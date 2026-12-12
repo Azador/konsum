@@ -177,6 +177,130 @@ void main() {
     },
   );
 
+  test('Vorschläge: abgehakte Einträge nur mit includeChecked', () {
+    final milch = s.alice.createArticle('Milch').id;
+    s.alice.addToList(listId, milch);
+    s.alice.setChecked(listId, milch, true);
+    expect(s.alice.suggestions(listId, query: 'milch'), isEmpty);
+    expect(
+      s.alice
+          .suggestions(listId, query: 'milch', includeChecked: true)
+          .map((a) => a.id),
+      [milch],
+    );
+
+    // Erneut hinzufügen holt den Eintrag zurück, statt einen zweiten anzulegen.
+    s.alice.addToList(listId, milch);
+    final entries = s.alice.entries(listId).where((e) => e.articleId == milch);
+    expect(entries.single.checked, isFalse);
+    expect(
+      s.alice.suggestions(listId, query: 'milch', includeChecked: true),
+      isEmpty,
+    );
+  });
+
+  group('Einheit und Inhalt am Artikel', () {
+    late String zweite;
+    ListEntry on(String list) =>
+        s.alice.entries(list).singleWhere((e) => e.articleId == spaghetti);
+
+    setUp(() {
+      final list = s.alice.createList('Zweite');
+      zweite = list.id;
+      s.send(list.changes, s.bob);
+    });
+
+    test('gehen in alle Einträge, auch auf andere Geräte', () {
+      s.send([
+        ...s.alice.addToList(listId, spaghetti, quantity: 2),
+        ...s.alice.addToList(zweite, spaghetti, quantity: 3),
+      ], s.bob);
+      final changes = s.alice.setArticleUnit(
+        spaghetti,
+        unit: Units.can,
+        packSize: 400,
+        packUnit: Units.gram,
+      );
+      final a = s.alice.article(spaghetti)!;
+      expect(a.defaultUnit, Units.can);
+      expect((a.packSize, a.packUnit), (400, Units.gram));
+      for (final (list, q) in [(listId, 2), (zweite, 3)]) {
+        final e = on(list);
+        expect((e.quantity, e.unit), (q, Units.can));
+        expect((e.packSize, e.packUnit), (400, Units.gram));
+      }
+      s.send(changes, s.bob);
+      expect(s.bob.entries(zweite).single.unit, Units.can);
+    });
+
+    test('anderer Inhalt: Menge und Preis je Einheit bleiben', () {
+      s.alice.setArticleUnit(
+        spaghetti,
+        unit: Units.can,
+        packSize: 400,
+        packUnit: Units.gram,
+      );
+      s.alice.addToList(listId, spaghetti, quantity: 2);
+      // 0,99 € je Dose à 400 g = 2,475 €/kg.
+      s.alice.updateEntry(listId, spaghetti, {'basePrice': 247.5});
+      s.alice.setArticleUnit(
+        spaghetti,
+        unit: Units.can,
+        packSize: 500,
+        packUnit: Units.gram,
+      );
+      final e = on(listId);
+      expect(e.quantity, 2);
+      expect(e.totalCents, 198);
+    });
+
+    test('umrechenbare Einheit: Menge umgerechnet, Grundpreis bleibt', () {
+      s.alice.setArticleUnit(
+        spaghetti,
+        unit: Units.can,
+        packSize: 400,
+        packUnit: Units.gram,
+      );
+      s.alice.addToList(listId, spaghetti, quantity: 2);
+      s.alice.updateEntry(listId, spaghetti, {'basePrice': 250});
+      s.alice.setArticleUnit(spaghetti, unit: Units.kilogram);
+      var e = on(listId);
+      expect((e.quantity, e.unit, e.basePrice), (0.8, Units.kilogram, 250));
+      expect(e.totalCents, 200);
+      // Der Artikel behält seinen Inhalt für den Weg zurück.
+      expect(s.alice.article(spaghetti)!.packSize, 400);
+
+      s.alice.setArticleUnit(spaghetti, unit: Units.gram);
+      expect(on(listId).quantity, 800);
+
+      s.alice.setArticleUnit(
+        spaghetti,
+        unit: Units.can,
+        packSize: 400,
+        packUnit: Units.gram,
+      );
+      e = on(listId);
+      expect((e.quantity, e.unit, e.totalCents), (2, Units.can, 200));
+    });
+
+    test('nicht umrechenbar: Zahl bleibt, hin und zurück ohne Verlust', () {
+      s.alice.setArticleUnit(spaghetti, unit: Units.can);
+      s.alice.addToList(listId, spaghetti, quantity: 2);
+      s.alice.updateEntry(listId, spaghetti, {'basePrice': 99});
+      s.alice.setArticleUnit(spaghetti);
+      var e = on(listId);
+      expect((e.quantity, e.unit, e.totalCents), (2, Units.pack, 198));
+      s.alice.setArticleUnit(spaghetti, unit: Units.can);
+      e = on(listId);
+      expect((e.quantity, e.unit, e.totalCents), (2, Units.can, 198));
+    });
+
+    test('unveränderte Einträge bleiben unberührt', () {
+      s.alice.addToList(listId, spaghetti, quantity: 2);
+      expect(s.alice.setArticleUnit(spaghetti, unit: Units.pack), isEmpty);
+    });
+  });
+
   group('Preise', () {
     test('Beim Aufräumen wandert der Preis mit Laden in die Historie', () {
       final famila = s.alice.createShop('Famila').id;
