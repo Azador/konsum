@@ -12,6 +12,7 @@ import 'purchases_page.dart';
 import 'scan.dart';
 import 'scope.dart';
 import 'unit_field.dart';
+import 'recurring_icon.dart';
 
 /// Einzelner Artikel: Name, Kategorie, Einheit und Inhalt, wiederkehrend,
 /// Barcodes, Preishistorie, Käufe, endgültiges Löschen.
@@ -106,11 +107,19 @@ class ArticlePage extends StatelessWidget {
           UnitField(
             label: 'Einheit auf der Liste',
             helperText:
-                'Wird beim Hinzufügen zur Liste vorgegeben, z. B. kg für '
-                'lose Ware. Ohne Angabe: Packung.',
-            value: article.defaultUnit,
+                'Gilt auch für die Einträge auf den Listen, z. B. kg für '
+                'lose Ware.',
+            // Ohne Angabe gilt Packung; gespeichert wird sie weiter als
+            // null (siehe Group.setArticleUnit).
+            value: article.defaultUnit ?? Units.pack,
+            allowNone: false,
             onChanged: (v) => session.apply(
-              group.updateArticle(articleId, {'defaultUnit': v}),
+              group.setArticleUnit(
+                articleId,
+                unit: v,
+                packSize: article.packSize,
+                packUnit: article.packUnit,
+              ),
             ),
           ),
           // Der Inhalt gehört zur Einheit darüber („1 Kiste à 20 Flaschen“)
@@ -135,16 +144,18 @@ class ArticlePage extends StatelessWidget {
                 );
                 if (result == null) return;
                 session.apply(
-                  group.updateArticle(articleId, {
-                    'packSize': result.size,
-                    'packUnit': result.size == null ? null : result.unit,
-                  }),
+                  group.setArticleUnit(
+                    articleId,
+                    unit: article.defaultUnit,
+                    packSize: result.size,
+                    packUnit: result.unit,
+                  ),
                 );
               },
             ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.autorenew),
+            secondary: RecurringIcon(off: article.autoExcluded),
             title: const Text('Wiederkehrend'),
             subtitle: Text(
               _recurringNote(

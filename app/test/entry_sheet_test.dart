@@ -7,6 +7,7 @@ import 'package:konsum/main.dart';
 import 'package:konsum/state/app_state.dart';
 import 'package:konsum/storage/store.dart';
 import 'package:konsum/ui/format.dart';
+import 'package:konsum/ui/recurring_icon.dart';
 import 'package:konsum_core/konsum_core.dart';
 
 void main() {
@@ -209,6 +210,8 @@ void main() {
     expect(find.text('3 Packungen: ≈ ${formatCents(597)}'), findsOneWidget);
 
     // Unverändert speichern: Der Eintrag bleibt ohne eigenen Preis.
+    // Mit der Kategorie oben liegt der Knopf unter dem Testfenster.
+    await tester.ensureVisible(find.text('Speichern'));
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
     expect(group.entries(listId).single.totalCents, isNull);
@@ -218,6 +221,7 @@ void main() {
     await tester.enterText(field('€/Packung'), '1,99');
     await tester.pump();
     expect(find.text('3 Packungen: ${formatCents(597)}'), findsOneWidget);
+    await tester.ensureVisible(find.text('Speichern'));
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
     expect(group.entries(listId).single.totalCents, 597);
@@ -316,7 +320,7 @@ void main() {
     await openSheet(tester);
     await tester.enterText(field('Notiz für alle'), 'vom Metzger');
 
-    await tester.tap(find.text('Artikel'));
+    await tester.tap(find.byTooltip('Artikel öffnen'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Endgültig löschen'), findsOne);
 
@@ -327,8 +331,9 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('Inhalt an der Artikelseite geändert: Speichern überschreibt '
-      'ihn nicht', (tester) async {
+  testWidgets('Inhalt an der Artikelseite geändert: gilt auch im Eintrag', (
+    tester,
+  ) async {
     final (state, listId, hack) = await setUp(tester);
     final session = state.currentGroup!;
     session.apply(
@@ -338,19 +343,20 @@ void main() {
     await tester.pump();
     await openSheet(tester);
 
-    await tester.tap(find.text('Artikel'));
+    await tester.tap(find.byTooltip('Artikel öffnen'));
     await tester.pumpAndSettle();
     session.apply(
-      session.group.updateArticle(hack, {'packSize': 400, 'packUnit': 'g'}),
+      session.group.setArticleUnit(hack, packSize: 400, packUnit: 'g'),
     );
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    // Der Eintrag behält seinen Inhalt, der Artikel den neuen.
-    expect(text(tester, 'Inhalt je Packung'), '500');
+    // Das Blatt zeigt den neuen Inhalt; Speichern schreibt ihn nicht zurück.
+    expect(text(tester, 'Inhalt je Packung'), '400');
 
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
     expect(session.group.article(hack)!.packSize, 400);
+    expect(session.group.entries(listId).single.packSize, 400);
     await finish(tester);
   });
 
@@ -363,12 +369,66 @@ void main() {
     await tester.pump();
     await openSheet(tester);
 
-    await tester.tap(find.text('Artikel'));
+    await tester.tap(find.byTooltip('Artikel öffnen'));
     await tester.pumpAndSettle();
     session.apply(session.group.deleteArticle(hack));
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.text('Speichern'), findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets('Kategorie, Wiederkehrend und Einheit gehen an den Artikel '
+      'und alle Einträge', (tester) async {
+    final (state, listId, hack) = await setUp(tester);
+    final session = state.currentGroup!;
+    final group = session.group;
+    final fleisch = group.createCategory('Fleisch');
+    final zweite = group.createList('Zweite');
+    session
+      ..apply(fleisch.changes)
+      ..apply(zweite.changes)
+      ..apply(group.addToList(zweite.id, hack, quantity: 3))
+      ..apply(group.addToList(listId, hack, quantity: 2));
+    await tester.pump();
+
+    // Ohne Automatik kein Knopf für Wiederkehrend.
+    await openSheet(tester);
+    expect(find.byType(RecurringIcon), findsNothing);
+    Navigator.pop(tester.element(find.text('Speichern')));
+    await tester.pumpAndSettle();
+
+    state.automatic = true;
+    await tester.pump();
+    await openSheet(tester);
+    expect(find.byTooltip('Wiederkehrend – ausschalten'), findsOneWidget);
+    await tester.tap(find.byTooltip('Wiederkehrend – ausschalten'));
+    await tester.pump();
+    expect(find.byTooltip('Nicht wiederkehrend – einschalten'), findsOneWidget);
+
+    await tester.tap(find.text('–'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fleisch').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Packung').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('kg').last);
+    await tester.pumpAndSettle();
+
+    // Noch nichts gespeichert.
+    expect(group.article(hack)!.categoryId, isNull);
+    await tester.ensureVisible(find.text('Speichern'));
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    final article = group.article(hack)!;
+    expect(article.categoryId, fleisch.id);
+    expect(article.autoExcluded, isTrue);
+    expect(article.defaultUnit, Units.kilogram);
+    expect(group.entries(listId).single.unit, Units.kilogram);
+    // Auch der Eintrag auf der anderen Liste.
+    expect(group.entries(zweite.id).single.unit, Units.kilogram);
     await finish(tester);
   });
 }

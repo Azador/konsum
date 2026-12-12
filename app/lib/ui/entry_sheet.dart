@@ -6,10 +6,13 @@ import 'article_page.dart';
 import 'auto_span.dart';
 import 'format.dart';
 import 'large_text.dart';
+import 'recurring_icon.dart';
 import 'scope.dart';
 import 'unit_field.dart';
 
-/// Bearbeiten eines Listeneintrags: Menge, Einheit, Preis, Notizen.
+/// Bearbeiten eines Listeneintrags: Menge, Einheit, Preis, Notizen, dazu
+/// Kategorie und Wiederkehrend des Artikels. Einheit und Inhalt gelten auch
+/// für den Artikel (Vorgabe beim nächsten Hinzufügen).
 Future<void> showEntrySheet(
   BuildContext context,
   GroupSession session,
@@ -66,6 +69,16 @@ class _EntrySheetState extends State<_EntrySheet> {
   late String _unit = widget.entry.unit ?? Units.pack;
   late String _packUnit = widget.entry.packUnit ?? Units.gram;
 
+  /// Stand des Eintrags, von dem die Eingaben ausgehen; neu nach der
+  /// Rückkehr von der Artikelseite.
+  late ListEntry _entry = widget.entry;
+
+  Article? get _article => widget.session.group.article(widget.entry.articleId);
+
+  /// Kategorie und Wiederkehrend des Artikels; gespeichert mit „Speichern“.
+  late String? _categoryId = _article?.categoryId;
+  late bool _recurring = !(_article?.autoExcluded ?? false);
+
   @override
   void dispose() {
     for (final c in [
@@ -84,8 +97,18 @@ class _EntrySheetState extends State<_EntrySheet> {
   num? get _packSizeValue =>
       Units.isCount(_unit) ? parseNumber(_packSize.text) : null;
 
-  /// Was die Automatik vorschlägt (beim Öffnen berechnet).
-  Amount? get _auto => widget.entry.autoAmount;
+  /// Was die Automatik vorschlägt (beim Öffnen berechnet). Ist der Artikel
+  /// hier auf wiederkehrend geschaltet worden, der Bedarf laut Verbrauch;
+  /// ausgeschaltet nichts.
+  Amount? get _auto {
+    if (!_recurring) return null;
+    if (widget.entry.autoAmount case final a?) return a;
+    final group = widget.session.group;
+    if (!group.automatic) return null;
+    return group
+        .consumption(widget.entry.articleId)
+        ?.needed(DateTime.now().millisecondsSinceEpoch);
+  }
 
   /// Geltende Menge in der Grundeinheit nach den aktuellen Eingaben: die
   /// eigene, ohne sie die der Automatik (siehe [ListEntry.effectiveAmount]).
@@ -250,11 +273,38 @@ class _EntrySheetState extends State<_EntrySheet> {
       Navigator.pop(context);
       return;
     }
-    setState(() {});
+    // Was die Artikelseite am Artikel geändert hat, gilt hier weiter. Hat
+    // sie Einheit oder Inhalt geändert, hat sie den Eintrag mit angepasst
+    // (Menge, Preis); dann gilt hier der neue Stand.
+    final article = _article;
+    final old = _entry;
+    _entry = fresh;
+    if ((fresh.unit, fresh.packSize, fresh.packUnit) !=
+        (old.unit, old.packSize, old.packUnit)) {
+      _quantity.text = fresh.quantity == null
+          ? ''
+          : formatQuantity(fresh.quantity, null);
+      _unit = fresh.unit ?? Units.pack;
+      _packSize.text = fresh.packSize == null
+          ? ''
+          : formatQuantity(fresh.packSize, null);
+      _packUnit = fresh.packUnit ?? Units.gram;
+      _shownFactor = _shelfFactor;
+      _shownBaseUnit = _baseUnit;
+      final base = fresh.basePriceCents;
+      _setBasePrice(base);
+      _shelf.text = base == null
+          ? ''
+          : formatCentsInput((base * _shelfFactor).round());
+    }
+    setState(() {
+      _categoryId = article?.categoryId;
+      _recurring = !(article?.autoExcluded ?? false);
+    });
   }
 
   void _save() {
-    final e = widget.entry;
+    final e = _entry;
     final group = widget.session.group;
     final note = _note.text.trim();
     final packSize = _packSizeValue;
@@ -285,20 +335,33 @@ class _EntrySheetState extends State<_EntrySheet> {
     if (fields.isNotEmpty) {
       widget.session.apply(group.updateEntry(e.listId, e.articleId, fields));
     }
-    // Packungsgröße am Artikel merken, fürs nächste Mal – nur wenn sie hier
-    // geändert wurde. Sonst schriebe Speichern einen auf der Artikelseite
-    // inzwischen geänderten Inhalt mit dem alten Wert des Eintrags zurück.
+    // Einheit und Inhalt gelten auch für den Artikel, als Vorgabe fürs
+    // nächste Mal – aber nur, wenn sie hier geändert wurden. Sonst schriebe
+    // Speichern einen auf der Artikelseite inzwischen geänderten Wert mit
+    // dem alten des Eintrags zurück. Kategorie und Wiederkehrend gehören
+    // nur dem Artikel.
     final article = group.article(e.articleId);
-    if (packSize != null &&
-        (packSize != e.packSize || _packUnit != e.packUnit) &&
-        article != null &&
-        (article.packSize != packSize || article.packUnit != _packUnit)) {
-      widget.session.apply(
-        group.updateArticle(article.id, {
-          'packSize': packSize,
-          'packUnit': _packUnit,
-        }),
-      );
+    if (article != null) {
+      final ePack = Units.isCount(e.unit) ? e.packSize : null;
+      if (_unit != (e.unit ?? Units.pack) ||
+          packSize != ePack ||
+          (packSize != null && _packUnit != e.packUnit)) {
+        widget.session.apply(
+          group.setArticleUnit(
+            article.id,
+            unit: _unit,
+            packSize: packSize,
+            packUnit: _packUnit,
+          ),
+        );
+      }
+      final articleFields = <String, Object?>{
+        if (_categoryId != article.categoryId) 'categoryId': _categoryId,
+        if (_recurring == article.autoExcluded) 'autoExcluded': !_recurring,
+      };
+      if (articleFields.isNotEmpty) {
+        widget.session.apply(group.updateArticle(article.id, articleFields));
+      }
     }
     final privateNote = _privateNote.text.trim();
     if (privateNote != (widget.session.private.note(e.id) ?? '')) {
@@ -334,17 +397,77 @@ class _EntrySheetState extends State<_EntrySheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            TrailingOrBelow(
-              baseline: null,
-              main: Text(
-                article.name,
-                style: Theme.of(context).textTheme.titleLarge,
+            Builder(
+              builder: (context) {
+                final theme = Theme.of(context);
+                final primary = theme.colorScheme.primary;
+                // Der Name führt zur Artikelseite, wie ein Link.
+                final name = Tooltip(
+                  message: 'Artikel öffnen',
+                  child: InkWell(
+                    onTap: _openArticle,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.inventory_2_outlined, color: primary),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              article.name,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                color: primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+                // Nur mit eingeschalteter Automatik von Belang.
+                if (!group.automatic) {
+                  return Align(alignment: Alignment.centerLeft, child: name);
+                }
+                return TrailingOrBelow(
+                  baseline: null,
+                  main: Align(alignment: Alignment.centerLeft, child: name),
+                  trailing: IconButton(
+                    isSelected: _recurring,
+                    tooltip: _recurring
+                        ? 'Wiederkehrend – ausschalten'
+                        : 'Nicht wiederkehrend – einschalten',
+                    icon: const RecurringIcon(off: true),
+                    selectedIcon: const RecurringIcon(),
+                    onPressed: () {
+                      _recurring = !_recurring;
+                      _amountChanged();
+                    },
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              // Neu aufbauen, wenn die Artikelseite sie geändert hat.
+              key: ValueKey(_categoryId),
+              initialValue: _categoryId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Kategorie',
+                border: OutlineInputBorder(),
               ),
-              trailing: TextButton.icon(
-                icon: const Icon(Icons.inventory_2_outlined),
-                label: const Text('Artikel'),
-                onPressed: _openArticle,
-              ),
+              items: [
+                const DropdownMenuItem(child: Text('–')),
+                for (final c in group.categories)
+                  DropdownMenuItem(
+                    value: c.id,
+                    child: Text(c.name, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _categoryId = v),
             ),
             const SizedBox(height: 12),
             FieldPair(
@@ -363,12 +486,6 @@ class _EntrySheetState extends State<_EntrySheet> {
                   floatingLabelBehavior: _auto?.unit == _unit
                       ? FloatingLabelBehavior.always
                       : null,
-                  helper: switch (_auto) {
-                    final a? => Text.rich(
-                      autoSpan(context, 'automatisch ${formatAmountOf(a)}'),
-                    ),
-                    null => null,
-                  },
                   border: const OutlineInputBorder(),
                   prefixIcon: IconButton(
                     tooltip: 'Weniger',
@@ -392,7 +509,16 @@ class _EntrySheetState extends State<_EntrySheet> {
                 },
               ),
             ),
-            const SizedBox(height: 12),
+            // Unter beiden Feldern, über die ganze Breite: Im Mengenfeld
+            // allein bräche der Hinweis schon bei kurzen Mengen um.
+            if (_auto case final a?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: Text.rich(
+                  autoSpan(context, 'automatisch ${formatAmountOf(a)}'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             if (Units.isCount(_unit)) ...[
               const SizedBox(height: 12),
               FieldPair(

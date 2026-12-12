@@ -11,6 +11,7 @@ import 'purchases_page.dart';
 import 'scope.dart';
 import 'shops_page.dart';
 import 'theme.dart';
+import 'recurring_icon.dart';
 
 /// Seitenmenü: Gruppen mit ihren Listen und Verwaltung.
 class GroupDrawer extends StatelessWidget {
@@ -144,7 +145,7 @@ class GroupDrawer extends StatelessWidget {
         const Divider(indent: 28, endIndent: 28),
         SwitchListTile(
           contentPadding: const EdgeInsets.only(left: 28, right: 16),
-          secondary: const Icon(Icons.autorenew),
+          secondary: const RecurringIcon(),
           title: const Text('Wiederkehrende Artikel'),
           subtitle: const Text(
             'Menge nach Verbrauch, fällige Artikel auf die Liste · '

@@ -96,4 +96,44 @@ void main() {
     expect(find.textContaining('Inhalt je'), findsNothing);
     await finish(tester);
   });
+
+  testWidgets(
+    'Einheit auf der Liste: Packung statt Strich, auch nach Wechsel',
+    (tester) async {
+      final (session, id) = await open(tester);
+      // Den Dialog für den Inhalt schließen, den open() öffnet.
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+      final field = find.widgetWithText(
+        DropdownButtonFormField<String?>,
+        'Einheit auf der Liste',
+      );
+      expect(
+        find.descendant(of: field, matching: find.text('Packung')),
+        findsOne,
+      );
+      expect(
+        find.descendant(of: field, matching: find.text('–')),
+        findsNothing,
+      );
+
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('kg').last);
+      await tester.pumpAndSettle();
+      expect(session.group.article(id)!.defaultUnit, Units.kilogram);
+
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Packung').last);
+      await tester.pumpAndSettle();
+      // Packung bleibt am Artikel ohne Angabe gespeichert, wird aber gezeigt.
+      expect(session.group.article(id)!.defaultUnit, isNull);
+      expect(
+        find.descendant(of: field, matching: find.text('Packung')),
+        findsOne,
+      );
+      await finish(tester);
+    },
+  );
 }
