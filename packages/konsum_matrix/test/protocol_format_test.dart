@@ -64,7 +64,6 @@ void main() {
         'unit': 'l',
         'packSize': null,
         'packUnit': null,
-        'note': null,
         'price': null,
         'basePrice': null,
         'checked': false,

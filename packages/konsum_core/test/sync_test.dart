@@ -44,13 +44,24 @@ void main() {
     var bobGotSomething = false;
     other.incomingPrivate.listen((_) => bobGotSomething = true);
 
-    onPhone.setNote('liste/spaghetti', 'nur Barilla');
+    onPhone.setNote('spaghetti', 'nur Barilla');
     await phone.savePrivate(onPhone.replica.snapshot());
 
-    expect(onLaptop.note('liste/spaghetti'), 'nur Barilla');
+    expect(onLaptop.note('spaghetti'), 'nur Barilla');
     expect(bobGotSomething, isFalse);
 
-    onLaptop.setNote('liste/spaghetti', '');
-    expect(onLaptop.note('liste/spaghetti'), isNull);
+    onLaptop.setNote('spaghetti', '');
+    expect(onLaptop.note('spaghetti'), isNull);
+  });
+
+  test('Private Notiz einer älteren Version gilt für den Artikel', () {
+    final p = PrivateData(HlcClock('a'))
+      ..setNote('liste/spaghetti', 'nur Barilla');
+    expect(p.note('spaghetti'), 'nur Barilla');
+    expect(p.note('hetti'), isNull);
+
+    p.setNote('spaghetti', null);
+    expect(p.note('spaghetti'), isNull);
+    expect(p.note('liste/spaghetti'), isNull, reason: 'Inhalt ist weg');
   });
 }

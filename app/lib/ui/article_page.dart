@@ -15,7 +15,7 @@ import 'unit_field.dart';
 import 'recurring_icon.dart';
 
 /// Einzelner Artikel: Name, Kategorie, Einheit und Inhalt, wiederkehrend,
-/// Barcodes, Preishistorie, Käufe, endgültiges Löschen.
+/// Notizen, Barcodes, Preishistorie, Käufe, endgültiges Löschen.
 class ArticlePage extends StatelessWidget {
   const ArticlePage({
     super.key,
@@ -170,6 +170,19 @@ class ArticlePage extends StatelessWidget {
               group.updateArticle(articleId, {'autoExcluded': !on}),
             ),
           ),
+          _NoteTile(
+            icon: Icons.group_outlined,
+            label: 'Notiz für alle',
+            note: group.note(articleId),
+            onChanged: (text) => session.apply(group.setNote(articleId, text)),
+          ),
+          _NoteTile(
+            icon: Icons.lock_outline,
+            label: 'Private Notiz (nur für mich)',
+            note: session.private.note(articleId),
+            onChanged: (text) =>
+                session.applyPrivate(session.private.setNote(articleId, text)),
+          ),
           const SizedBox(height: 24),
           Row(
             children: [
@@ -314,6 +327,40 @@ class ArticlePage extends StatelessWidget {
     final rounded = amount >= 10 ? amount.round() : (amount * 10).round() / 10;
     return '${formatQuantity(rounded, unit)} pro $per';
   }
+}
+
+/// Notiz des Artikels; Antippen bearbeitet sie, leerer Text löscht sie.
+class _NoteTile extends StatelessWidget {
+  const _NoteTile({
+    required this.icon,
+    required this.label,
+    required this.note,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String label;
+  final String? note;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(icon),
+    title: Text(label),
+    subtitle: Text(note ?? 'Keine Notiz'),
+    trailing: const Icon(Icons.edit_outlined),
+    onTap: () async {
+      final text = await promptText(
+        context,
+        title: label,
+        initial: note ?? '',
+        label: 'Notiz',
+        allowEmpty: true,
+      );
+      if (text != null && text != (note ?? '')) onChanged(text);
+    },
+  );
 }
 
 const _nutrimentLabels = {

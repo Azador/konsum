@@ -331,6 +331,46 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('Notizen gehören zum Artikel, auch auf der Artikelseite', (
+    tester,
+  ) async {
+    final (state, listId, hack) = await setUp(tester);
+    final session = state.currentGroup!;
+    session.apply(session.group.addToList(listId, hack));
+    await tester.pump();
+    await openSheet(tester);
+    await tester.ensureVisible(field('Private Notiz (nur für mich)'));
+    await tester.enterText(field('Notiz für alle'), 'vom Metzger');
+    await tester.enterText(field('Private Notiz (nur für mich)'), 'mager');
+    await tester.ensureVisible(find.text('Speichern'));
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    session.apply(session.group.removeFromList(listId, hack));
+    session.apply(session.group.addToList(listId, hack));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('vom Metzger · 🔒 mager', findRichText: true),
+      findsOneWidget,
+    );
+
+    // Auf der Artikelseite ändern: gilt auch im offenen Blatt.
+    await openSheet(tester);
+    await tester.tap(find.byTooltip('Artikel öffnen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Notiz für alle').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(field('Notiz'), '');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(session.group.note(hack), isNull);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(text(tester, 'Notiz für alle'), '');
+    expect(text(tester, 'Private Notiz (nur für mich)'), 'mager');
+    await finish(tester);
+  });
+
   testWidgets('Inhalt an der Artikelseite geändert: gilt auch im Eintrag', (
     tester,
   ) async {

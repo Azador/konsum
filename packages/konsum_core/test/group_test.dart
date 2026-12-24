@@ -44,30 +44,86 @@ void main() {
     expect(s.alice.purchases.single.articleId, spaghetti);
   });
 
-  test('Erneut hinzugefügter Artikel startet mit frischem Eintrag', () {
-    s.alice.addToList(listId, spaghetti, quantity: 3, note: 'Vollkorn');
+  test('Erneut hinzugefügter Artikel: frischer Eintrag, Notiz bleibt', () {
+    s.alice.addToList(listId, spaghetti, quantity: 3);
+    s.alice.setNote(spaghetti, 'Vollkorn');
     s.alice.setChecked(listId, spaghetti, true);
     s.alice.clearChecked(listId);
 
     s.alice.addToList(listId, spaghetti);
     final entry = s.alice.entries(listId).single;
     expect(entry.quantity, isNull);
-    expect(entry.note, isNull);
+    expect(entry.note, 'Vollkorn');
     expect(entry.checked, isFalse);
+  });
+
+  group('Notiz einer älteren Version am Eintrag', () {
+    late String other;
+    setUp(() {
+      other = s.alice.createList('Party').id;
+      s.alice.addToList(listId, spaghetti);
+      s.alice.addToList(other, spaghetti);
+      s.alice.updateEntry(listId, spaghetti, {'note': 'Vollkorn'});
+    });
+
+    test('gilt für den Artikel, auf allen Listen', () {
+      expect(s.alice.note(spaghetti), 'Vollkorn');
+      expect(s.alice.entries(other).single.note, 'Vollkorn');
+    });
+
+    test('bleibt nach Aufräumen, Entfernen und Löschen der Liste', () {
+      for (final remove in [
+        () {
+          s.alice.setChecked(listId, spaghetti, true);
+          return s.alice.clearChecked(listId);
+        },
+        () => s.alice.removeFromList(listId, spaghetti),
+        () => s.alice.deleteList(listId),
+      ]) {
+        final before = s.alice.replica.snapshot();
+        final g = Group(HlcClock('kopie'))..receive(before);
+        final changes = remove();
+        g.receive(changes);
+        expect(s.alice.note(spaghetti), 'Vollkorn');
+        expect(g.note(spaghetti), 'Vollkorn');
+        // Zurück auf Anfang für den nächsten Weg.
+        s.alice.replica.drop(Types.article, spaghetti);
+        s.alice.updateArticle(spaghetti, {'name': 'Spaghetti'});
+        s.alice.addToList(listId, spaghetti);
+        s.alice.updateEntry(listId, spaghetti, {'note': 'Vollkorn'});
+      }
+    });
+
+    test('Verschiedene Notizen auf zwei Listen gehen nicht verloren', () {
+      s.alice.updateEntry(other, spaghetti, {'note': 'viele'});
+      s.alice.removeFromList(listId, spaghetti);
+      expect(
+        s.alice.note(spaghetti)!.split(' · '),
+        unorderedEquals(['Vollkorn', 'viele']),
+      );
+    });
+
+    test('Löschen am Artikel löscht auch sie', () {
+      s.alice.setNote(spaghetti, '');
+      expect(s.alice.note(spaghetti), isNull);
+      expect(s.alice.entries(listId).single.note, isNull);
+      s.alice.removeFromList(listId, spaghetti);
+      expect(s.alice.note(spaghetti), isNull);
+    });
   });
 
   test('Gleichzeitige Änderungen verschiedener Felder bleiben erhalten', () {
     s.send(s.alice.addToList(listId, spaghetti), s.bob);
 
     final a = s.alice.updateEntry(listId, spaghetti, {'quantity': 4});
-    final b = s.bob.updateEntry(listId, spaghetti, {'note': 'die dünnen'});
+    final b = s.bob.updateEntry(listId, spaghetti, {'basePrice': 199});
     s.send(a, s.bob);
     s.send(b, s.alice);
 
     for (final g in [s.alice, s.bob]) {
       final e = g.entries(listId).single;
       expect(e.quantity, 4);
-      expect(e.note, 'die dünnen');
+      expect(e.basePrice, 199);
     }
   });
 
