@@ -463,7 +463,7 @@ class _EntryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final group = session.group;
     final article = group.article(entry.articleId)!;
-    final privateNote = session.private.note(entry.id);
+    final privateNote = session.private.note(entry.articleId);
     final price = group.estimatedPrice(entry, shopId: shopId);
     final estimated = entry.totalCents == null;
     final base = entry.effectiveBase;

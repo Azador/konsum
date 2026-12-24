@@ -75,7 +75,7 @@ void main() {
     await b.save();
   });
 
-  test('Gelöschtes behält keinen Inhalt, private Notiz geht mit', () async {
+  test('Notizen bleiben am Artikel und verschwinden erst mit ihm', () async {
     final hub = MemoryHub();
     final store = MemoryStore();
     final a = GroupSession.create(
@@ -95,18 +95,19 @@ void main() {
     a.apply([
       ...list.changes,
       ...buch.changes,
-      ...a.group.addToList(list.id, buch.id, note: 'gemeinsam'),
+      ...a.group.addToList(list.id, buch.id),
+      ...a.group.setNote(buch.id, 'gemeinsam'),
     ]);
     final entryId = '${list.id}/${buch.id}';
-    a.applyPrivate(a.private.setNote(entryId, 'geheim'));
-    b.applyPrivate(b.private.setNote(entryId, 'auch geheim'));
+    a.applyPrivate(a.private.setNote(buch.id, 'geheim'));
+    b.applyPrivate(b.private.setNote(buch.id, 'auch geheim'));
     await Future<void>.delayed(Duration.zero);
 
     a.apply(a.group.removeFromList(list.id, buch.id));
     await Future<void>.delayed(Duration.zero);
 
     for (final s in [a, b]) {
-      expect(s.private.note(entryId), isNull);
+      expect(s.private.note(buch.id), 'auch geheim');
       final entry = s.group.replica.snapshot().where(
         (c) => c.type == Types.entry && c.id == entryId,
       );
@@ -116,10 +117,18 @@ void main() {
       }, reason: 'nur Grabstein');
     }
 
-    // Wieder hinzugefügt: keine alten Notizen.
+    // Wieder hinzugefügt: Die Notizen sind noch da.
     a.apply(a.group.addToList(list.id, buch.id));
-    expect(a.group.entries(list.id).single.note, isNull);
-    expect(a.private.note(entryId), isNull);
+    expect(a.group.entries(list.id).single.note, 'gemeinsam');
+    expect(a.private.note(buch.id), 'auch geheim');
+    await Future<void>.delayed(Duration.zero);
+
+    a.apply(a.group.deleteArticle(buch.id));
+    await Future<void>.delayed(Duration.zero);
+    for (final s in [a, b]) {
+      expect(s.group.note(buch.id), isNull);
+      expect(s.private.note(buch.id), isNull);
+    }
     await a.save();
     await b.save();
   });
@@ -134,7 +143,8 @@ void main() {
     final list = s.group.createList('Einkauf');
     final buch = s.group.createArticle('Buch');
     s.apply([...list.changes, ...buch.changes]);
-    s.apply(s.group.addToList(list.id, buch.id, note: 'weg damit'));
+    s.apply(s.group.addToList(list.id, buch.id));
+    s.apply(s.group.setNote(buch.id, 'weg damit'));
     s.apply(s.group.removeFromList(list.id, buch.id));
     s.apply(s.group.deleteArticle(buch.id));
     final ids = s.group.replica.snapshot().map((c) => c.id).toSet();

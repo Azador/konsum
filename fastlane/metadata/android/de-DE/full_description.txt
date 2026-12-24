@@ -6,7 +6,7 @@ Funktionen
 • Kategorien und Läden mit eigener Reihenfolge – die Liste folgt deinem Weg durch den Markt
 • Barcode-Scanner zum Hinzufügen und Abhaken
 • Produktdaten und Nährwerte auf Wunsch von Open Food Facts
-• Gemeinsame und private Notizen je Eintrag
+• Gemeinsame und private Notizen je Artikel
 • Preise mit Historie und geschätzter Summe der Liste
 • Wiederkehrende Artikel auf Wunsch automatisch auf die Liste, mit Menge nach bisherigem Verbrauch
 • Funktioniert vollständig offline

@@ -16,10 +16,10 @@ Server.
 | Begriff        | Bedeutung |
 |----------------|-----------|
 | **Gruppe**     | Personenkreis, der Daten teilt (z. B. „Familie“, „Verein“). Ein Benutzer kann in mehreren Gruppen sein, die auf unterschiedlichen Servern liegen können. |
-| **Artikel**    | Eintrag im Artikelstamm einer Gruppe (z. B. „Spaghetti“). Bleibt erhalten, wenn er von einer Liste entfernt wird. |
+| **Artikel**    | Eintrag im Artikelstamm einer Gruppe (z. B. „Spaghetti“), auch mit Notizen. Bleibt erhalten, wenn er von einer Liste entfernt wird. |
 | **Barcode**    | Einem Artikel zugeordneter EAN/GTIN. Ein Artikel kann beliebig viele Barcodes haben (Spaghetti von Marke A, B, C). |
 | **Liste**      | Eine Einkaufsliste innerhalb einer Gruppe. Eine Gruppe kann mehrere Listen haben. |
-| **Listeneintrag** | Artikel auf einer Liste, mit Menge, Einheit, Notizen und Status (offen/abgehakt). |
+| **Listeneintrag** | Artikel auf einer Liste, mit Menge, Einheit und Status (offen/abgehakt). |
 | **Kategorie**  | Warengruppe eines Artikels (Obst & Gemüse, Kühlregal, …). |
 | **Laden**      | Geschäft (Famila, Kaufland, …) mit eigener Reihenfolge der Kategorien. |
 
@@ -32,7 +32,7 @@ Server.
 - Artikel endgültig aus dem Artikelstamm löschen
 - Schnelles Hinzufügen bekannter Artikel (Suche/Vorschläge, sortiert nach Häufigkeit)
 - Menge + Einheit (Stück, g, kg, ml, l, Packung, Dose, Flasche, Bund, …)
-- Notizen je Listeneintrag: **gemeinsam** (für alle in der Gruppe) und **privat**
+- Notizen je Artikel, die auch nach dem Einkauf bleiben: **gemeinsam** (für alle in der Gruppe) und **privat**
   (nur für den aktuellen Benutzer)
 - Abgehakte Einträge ein-/ausblenden
 - Preise je Eintrag; beim Aufräumen wandern sie mit Menge und Laden in die
@@ -110,7 +110,7 @@ Lokale Datenhaltung: SQLite (über `drift`), im Web über IndexedDB/WASM.
   geschrieben: *Objekt-ID, Feld, neuer Wert, Zeitstempel (Hybrid Logical Clock), Gerät*.
 - Jeder Client wendet die Ereignisse auf seine lokale Datenbank an.
   Konflikte: **die letzte Änderung gewinnt, pro Feld** – gleichzeitiges Ändern von
-  Menge und Notiz desselben Eintrags geht also nicht verloren.
+  Menge und Preis desselben Eintrags geht also nicht verloren.
 - Regelmäßig wird ein **Schnappschuss** abgelegt, damit neue Geräte nicht die
   komplette Historie abspielen müssen.
 - **Private Notizen** liegen in den Room Account Data des Benutzers: nur für ihn
@@ -178,7 +178,7 @@ in der Software, werden aber durch definierte Löschaktionen bereinigt.
 
 | Klasse | Daten | Aufbewahrung |
 |---|---|---|
-| **A – aktueller Stand** | Gruppen, Einkaufslisten, Artikel (mit Barcodes, Packungsgröße), Kategorien, Läden (mit Reihenfolge), Einträge, die gerade auf einer Liste stehen (auch abgehakte), private Notizen dazu | unbegrenzt, aber nur der **aktuelle** Wert; frühere Werte werden nicht gebraucht |
+| **A – aktueller Stand** | Gruppen, Einkaufslisten, Artikel (mit Barcodes, Packungsgröße, gemeinsamen und privaten Notizen), Kategorien, Läden (mit Reihenfolge), Einträge, die gerade auf einer Liste stehen (auch abgehakte) | unbegrenzt, aber nur der **aktuelle** Wert; frühere Werte werden nicht gebraucht |
 | **B – sichtbar, vom Benutzer verwaltet** | Preishistorie | bis der Benutzer löscht; dann wirklich weg (siehe D) |
 | **C – für Funktionen** | Käufe mit Menge (entstehen beim Aufräumen; sortieren die Vorschläge, Basis für wiederkehrende Artikel) | Verfall nach der Frist der Gruppe (siehe unten); möglichst knapp (Datum statt Millisekunde, noch offen); sichtbar und löschbar unter „Käufe“ und am Artikel (einzeln, je Artikel, komplett) |
 | **D – gelöscht / erledigt** | gelöschte Preise, aufgeräumte oder weggewischte Einträge, gelöschte Artikel, Listen, Läden, Kategorien, Barcodes | Inhalt **sofort** weg; übrig bleibt höchstens ein leerer Grabstein, der seinerseits verfällt |

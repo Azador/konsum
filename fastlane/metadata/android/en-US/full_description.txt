@@ -8,7 +8,7 @@ Features
 • Categories and shops with their own order – the list follows your way through the store
 • Barcode scanner to add and check off items
 • Product data and nutrition facts from Open Food Facts on request
-• Shared and private notes per entry
+• Shared and private notes per item
 • Prices with history and an estimated total for the list
 • Recurring items can be added automatically, with a quantity based on past consumption
 • Works completely offline

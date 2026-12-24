@@ -10,7 +10,7 @@ import 'recurring_icon.dart';
 import 'scope.dart';
 import 'unit_field.dart';
 
-/// Bearbeiten eines Listeneintrags: Menge, Einheit, Preis, Notizen, dazu
+/// Bearbeiten eines Listeneintrags: Menge, Einheit, Preis, dazu Notizen,
 /// Kategorie und Wiederkehrend des Artikels. Einheit und Inhalt gelten auch
 /// für den Artikel (Vorgabe beim nächsten Hinzufügen).
 Future<void> showEntrySheet(
@@ -61,9 +61,13 @@ class _EntrySheetState extends State<_EntrySheet> {
     text: _basePrice == null ? '' : formatCentsInput(_basePrice!),
   );
   late final _note = TextEditingController(text: widget.entry.note ?? '');
-  late final _privateNote = TextEditingController(
-    text: widget.session.private.note(widget.entry.id) ?? '',
-  );
+  late final _privateNote = TextEditingController(text: _oldPrivateNote);
+
+  /// Gespeicherte private Notiz, von der die Eingabe ausgeht.
+  late String _oldPrivateNote = _storedPrivateNote;
+
+  String get _storedPrivateNote =>
+      widget.session.private.note(widget.entry.articleId) ?? '';
 
   /// Ohne Einheit gilt Packung.
   late String _unit = widget.entry.unit ?? Units.pack;
@@ -297,6 +301,14 @@ class _EntrySheetState extends State<_EntrySheet> {
           ? ''
           : formatCentsInput((base * _shelfFactor).round());
     }
+    // Ungespeicherte Notizen bleiben, solange die Artikelseite sie nicht
+    // selbst geändert hat.
+    if (fresh.note != old.note) _note.text = fresh.note ?? '';
+    final privateNote = _storedPrivateNote;
+    if (privateNote != _oldPrivateNote) {
+      _oldPrivateNote = privateNote;
+      _privateNote.text = privateNote;
+    }
     setState(() {
       _categoryId = article?.categoryId;
       _recurring = !(article?.autoExcluded ?? false);
@@ -314,7 +326,6 @@ class _EntrySheetState extends State<_EntrySheet> {
       'unit': _unit == Units.pack && e.unit == null ? null : _unit,
       'packSize': packSize,
       'packUnit': packSize == null ? null : _packUnit,
-      'note': note.isEmpty ? null : note,
       // Ohne Grundpreis und ohne Menge, aus der er sich ergäbe, bleibt ein
       // alter Gesamtpreis stehen; ist der Preis geleert, fällt er weg.
       'price': _basePrice == null
@@ -327,7 +338,6 @@ class _EntrySheetState extends State<_EntrySheet> {
       'unit': e.unit,
       'packSize': e.packSize,
       'packUnit': e.packUnit,
-      'note': e.note,
       'price': e.price,
       'basePrice': e.basePrice,
     };
@@ -338,8 +348,8 @@ class _EntrySheetState extends State<_EntrySheet> {
     // Einheit und Inhalt gelten auch für den Artikel, als Vorgabe fürs
     // nächste Mal – aber nur, wenn sie hier geändert wurden. Sonst schriebe
     // Speichern einen auf der Artikelseite inzwischen geänderten Wert mit
-    // dem alten des Eintrags zurück. Kategorie und Wiederkehrend gehören
-    // nur dem Artikel.
+    // dem alten des Eintrags zurück. Kategorie, Wiederkehrend und
+    // Notizen gehören nur dem Artikel.
     final article = group.article(e.articleId);
     if (article != null) {
       final ePack = Units.isCount(e.unit) ? e.packSize : null;
@@ -362,11 +372,14 @@ class _EntrySheetState extends State<_EntrySheet> {
       if (articleFields.isNotEmpty) {
         widget.session.apply(group.updateArticle(article.id, articleFields));
       }
+      if (note != (e.note ?? '')) {
+        widget.session.apply(group.setNote(article.id, note));
+      }
     }
     final privateNote = _privateNote.text.trim();
-    if (privateNote != (widget.session.private.note(e.id) ?? '')) {
+    if (privateNote != _oldPrivateNote) {
       widget.session.applyPrivate(
-        widget.session.private.setNote(e.id, privateNote),
+        widget.session.private.setNote(e.articleId, privateNote),
       );
     }
     Navigator.pop(context);

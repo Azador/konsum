@@ -201,15 +201,15 @@ void main() {
     final bob = Device(room, '@bob:x', 'B1');
     await settle();
 
-    phone.private.setNote('l/a', 'nur Bio');
+    phone.private.setNote('a', 'nur Bio');
     await phone.sync.savePrivate(phone.private.replica.snapshot());
-    expect(laptop.private.note('l/a'), 'nur Bio');
-    expect(bob.private.note('l/a'), isNull);
+    expect(laptop.private.note('a'), 'nur Bio');
+    expect(bob.private.note('a'), isNull);
 
     // Ein später gestartetes Gerät liest die gespeicherten Daten.
     final tablet = Device(room, '@alice:x', 'A3');
     await settle();
-    expect(tablet.private.note('l/a'), 'nur Bio');
+    expect(tablet.private.note('a'), 'nur Bio');
   });
 
   test('Lücke nach Offline-Zeit: Gerät holt den vollständigen Stand', () async {

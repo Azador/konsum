@@ -7,6 +7,7 @@ Future<String?> promptText(
   String initial = '',
   String label = 'Name',
   String confirm = 'OK',
+  bool allowEmpty = false,
 }) async {
   final result = await showDialog<String>(
     context: context,
@@ -18,7 +19,7 @@ Future<String?> promptText(
     ),
   );
   final t = result?.trim();
-  return t == null || t.isEmpty ? null : t;
+  return t == null || (t.isEmpty && !allowEmpty) ? null : t;
 }
 
 /// Hält den Controller selbst, damit er erst freigegeben wird, wenn der
