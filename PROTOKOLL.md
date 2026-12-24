@@ -318,6 +318,7 @@ Beim Löschen einer Liste werden auch ihre Einträge gelöscht.
 | `defaultUnit` | Einheit \| null | Einheit auf der Liste (Vorgabe beim Hinzufügen, siehe „Einheit und Inhalt“) |
 | `packSize` | Zahl \| null | übliche Packungsgröße, z. B. `500` … |
 | `packUnit` | Einheit \| null | … `g`; nur `g`, `kg`, `ml`, `l`, `pcs` |
+| `note` | Text \| null | gemeinsame Notiz, gilt auf allen Listen (siehe „Notizen“) |
 | `autoExcluded` | bool \| null | `true`: von der Automatik für wiederkehrende Artikel ausgenommen |
 | `autoDismissed` | Ganzzahl \| null | Zeitpunkt (Unix-Millisekunden), zu dem jemand einen automatisch gesetzten Eintrag von der Liste genommen hat |
 | `_deleted` | bool | |
@@ -340,7 +341,7 @@ Liste, entsteht kein Duplikat.
 | `unit` | Einheit \| null | ohne Einheit gilt `pack` |
 | `packSize` | Zahl \| null | Inhalt je Stück/Packung; ohne Wert gilt der des Artikels |
 | `packUnit` | Einheit \| null | |
-| `note` | Text \| null | gemeinsame Notiz |
+| `note` | Text \| null | veraltet, nur noch lesen (siehe „Notizen“) |
 | `checked` | bool | abgehakt |
 | `price` | Ganzzahl \| null | Preis in Cent für die Menge |
 | `basePrice` | Zahl \| null | Preis in Cent je Grundeinheit (kg, l, Stück, …); hat Vorrang vor `price` |
@@ -352,8 +353,16 @@ Eintrag anlegt, legt also vorher (oder im selben Ereignis) den Artikel an.
 
 **Hinzufügen** schreibt alle Felder: `listId`, `articleId`, `quantity`,
 `unit` (Vorgabe: `defaultUnit` des Artikels), `packSize`/`packUnit` (vom
-Artikel), `note`, `price: null`, `basePrice: null`, `checked: false`,
+Artikel), `price: null`, `basePrice: null`, `checked: false`,
 `_deleted: false`.
+
+**Notizen** gehören zum Artikel (`article.note`) und bleiben, wenn er von
+der Liste genommen wird. Ältere Clients schreiben sie an den Eintrag
+(`entry.note`). Solange der Artikel kein Feld `note` hat (auch `null` zählt
+als vorhanden), gelten die Notizen seiner Einträge; verschiedene werden, nach
+Eintrags-ID sortiert, mit ` · ` verbunden. Wer einen solchen Eintrag löscht,
+schreibt die Notiz vorher an den Artikel. Wer die Notiz des Artikels ändert,
+setzt `note` seiner Einträge auf `null`.
 
 **Einheit und Inhalt** gelten für den Artikel und alle seine Einträge als
 ein Wert. Wer `defaultUnit` oder `packSize`/`packUnit` eines Artikels
@@ -519,8 +528,11 @@ anzeigen.
 
 ### Private Daten: `note`
 
-In `de.azadoro.konsum.private`. ID: die ID des Listeneintrags
-(`<listId>/<articleId>`).
+In `de.azadoro.konsum.private`. ID: die ID des Artikels. Die
+Notiz bleibt, wenn der Artikel von der Liste genommen wird, und wird mit dem
+Artikel gelöscht. Ältere Clients benutzen die ID des Listeneintrags
+(`<listId>/<articleId>`); solche Notizen gelten, solange es keine unter der
+Artikel-ID gibt, und werden beim Ändern auf `null` gesetzt.
 
 | Feld | Typ |
 |---|---|
@@ -548,7 +560,6 @@ Die Liste `0a1b…` existiert, der Artikel noch nicht. Ein Ereignis
     {"type": "entry", "id": "0a1b…/c0ffee00c0ffee00c0ffee00c0ffee00", "field": "unit",      "value": "l",   "hlc": "1761800000000-1-5a1b9c2d"},
     {"type": "entry", "id": "0a1b…/c0ffee00c0ffee00c0ffee00c0ffee00", "field": "packSize",  "value": null,  "hlc": "1761800000000-1-5a1b9c2d"},
     {"type": "entry", "id": "0a1b…/c0ffee00c0ffee00c0ffee00c0ffee00", "field": "packUnit",  "value": null,  "hlc": "1761800000000-1-5a1b9c2d"},
-    {"type": "entry", "id": "0a1b…/c0ffee00c0ffee00c0ffee00c0ffee00", "field": "note",      "value": null,  "hlc": "1761800000000-1-5a1b9c2d"},
     {"type": "entry", "id": "0a1b…/c0ffee00c0ffee00c0ffee00c0ffee00", "field": "price",     "value": null,  "hlc": "1761800000000-1-5a1b9c2d"},
     {"type": "entry", "id": "0a1b…/c0ffee00c0ffee00c0ffee00c0ffee00", "field": "basePrice", "value": null,  "hlc": "1761800000000-1-5a1b9c2d"},
     {"type": "entry", "id": "0a1b…/c0ffee00c0ffee00c0ffee00c0ffee00", "field": "checked",   "value": false, "hlc": "1761800000000-1-5a1b9c2d"},

@@ -171,8 +171,8 @@ class ListEntry {
   final num? packSize;
   final String? packUnit;
 
-  /// Notiz für alle in der Gruppe. Private Notizen liegen getrennt
-  /// beim jeweiligen Benutzer.
+  /// Notiz des Artikels für alle in der Gruppe (siehe `Group.note`).
+  /// Private Notizen liegen getrennt beim jeweiligen Benutzer.
   final String? note;
 
   /// Eingetragener Preis in Cent für die Menge. Gilt nur, solange kein

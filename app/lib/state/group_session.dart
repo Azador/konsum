@@ -223,15 +223,14 @@ class GroupSession extends ChangeNotifier {
     _changed();
   }
 
-  /// Räumt nach Änderungen auf: Private Notizen gelöschter Einträge
-  /// verschwinden mit ihnen (sonst tauchten sie beim erneuten Hinzufügen
-  /// wieder auf), lokale Gruppen brauchen keine Grabsteine.
+  /// Räumt nach Änderungen auf: Private Notizen gelöschter Artikel
+  /// verschwinden mit ihnen, lokale Gruppen brauchen keine Grabsteine.
   void _cleanUp(Iterable<Change> changes) {
     for (final c in changes) {
-      if (c.type == Types.entry &&
+      if (c.type == Types.article &&
           c.field == deletedField &&
           c.value == true &&
-          group.replica.get(Types.entry, c.id) == null &&
+          group.replica.get(Types.article, c.id) == null &&
           private.note(c.id) != null) {
         private.setNote(c.id, null);
         _privateDirty = true;

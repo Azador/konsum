@@ -114,13 +114,9 @@ void seedSampleData(AppState state) {
     packUnit: Units.litre,
     category: 3,
   );
-  add(
-    milk,
-    quantity: 3,
-    set: {
-      'basePrice': 119,
-      'note': 'die mit dem blauen Deckel, nicht die H-Milch',
-    },
+  add(milk, quantity: 3, set: {'basePrice': 119});
+  session.apply(
+    g.setNote(milk, 'die mit dem blauen Deckel, nicht die H-Milch'),
   );
 
   final mince = article(Sample.mince, unit: Units.gram, category: 1);

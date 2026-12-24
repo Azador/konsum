@@ -90,6 +90,31 @@ class Group {
       _article(id, replica.get(Types.article, id))!,
   ], (a) => a.name);
 
+  /// Gemeinsame Notiz zum Artikel. Sie bleibt, wenn der Artikel von der
+  /// Liste genommen wird, und gilt auf allen Listen.
+  String? note(String articleId) => _note(articleId, _legacyNotes());
+
+  /// Hat der Artikel (noch) kein eigenes Notizfeld, gilt die Notiz seiner
+  /// Einträge ([legacy], siehe [_legacyNotes]). Ein geleertes Feld zählt.
+  String? _note(String articleId, Map<String, String> legacy) {
+    final f = replica.get(Types.article, articleId);
+    if (f == null) return null;
+    return f.containsKey('note') ? f['note'] as String? : legacy[articleId];
+  }
+
+  /// Notizen an Listeneinträgen, wie ältere Versionen sie schreiben, je
+  /// Artikel. Verschiedene Notizen auf mehreren Listen werden verbunden.
+  Map<String, String> _legacyNotes() {
+    final notes = <String, Set<String>>{};
+    for (final id in replica.ids(Types.entry).toList()..sort()) {
+      final f = replica.get(Types.entry, id)!;
+      if (f['note'] case final String text when text.isNotEmpty) {
+        (notes[f['articleId'] as String] ??= {}).add(text);
+      }
+    }
+    return notes.map((id, texts) => MapEntry(id, texts.join(' · ')));
+  }
+
   Article? articleForBarcode(String code) {
     final articleId = replica.get(Types.barcode, code)?['articleId'] as String?;
     return articleId == null ? null : article(articleId);
@@ -136,6 +161,7 @@ class Group {
   List<ListEntry> entries(String listId, {String? shopId}) {
     final result = <ListEntry>[];
     final bought = automatic ? _purchasesByArticle() : null;
+    final legacyNotes = _legacyNotes();
     final at = now().millisecondsSinceEpoch;
     for (final id in replica.ids(Types.entry)) {
       final f = replica.get(Types.entry, id)!;
@@ -154,7 +180,7 @@ class Group {
           unit: f['unit'] as String?,
           packSize: ownPack ?? a.packSize,
           packUnit: ownPack != null ? f['packUnit'] as String? : a.packUnit,
-          note: f['note'] as String?,
+          note: _note(articleId, legacyNotes),
           price: f['price'] as int?,
           basePrice: f['basePrice'] as num?,
           checked: f['checked'] == true,
@@ -273,7 +299,6 @@ class Group {
           'unit': needed.unit,
           'packSize': needed.packSize,
           'packUnit': needed.packUnit,
-          'note': null,
           'price': null,
           'basePrice': null,
           'checked': false,
@@ -484,6 +509,27 @@ class Group {
   List<Change> updateArticle(String id, Map<String, Object?> fields) =>
       _write(Types.article, id, fields);
 
+  /// Setzt die gemeinsame Notiz des Artikels; leerer Text oder null löscht
+  /// sie. Notizen älterer Versionen an seinen Einträgen sind damit ersetzt.
+  List<Change> setNote(String articleId, String? text) => [
+    ..._write(Types.article, articleId, {
+      'note': text == null || text.isEmpty ? null : text,
+    }),
+    for (final id in replica.ids(Types.entry).toList())
+      if (replica.get(Types.entry, id) case final f?)
+        if (f['articleId'] == articleId && f['note'] != null)
+          ..._write(Types.entry, id, {'note': null}),
+  ];
+
+  /// Vor dem Löschen eines Eintrags: Übernimmt eine Notiz, die eine ältere
+  /// Version am Eintrag abgelegt hat, in den Artikel.
+  List<Change> _keepNote(String articleId) {
+    final f = replica.get(Types.article, articleId);
+    if (f == null || f.containsKey('note')) return const [];
+    final text = note(articleId);
+    return text == null ? const [] : setNote(articleId, text);
+  }
+
   /// Setzt Einheit und Inhalt je Einheit eines Artikels und übernimmt sie in
   /// alle seine Listeneinträge: Für Benutzer ist das ein einziger Wert.
   /// [unit] null oder [Units.pack] heißt Packung. Bei Gewicht und Volumen
@@ -645,7 +691,10 @@ class Group {
 
   List<Change> deleteList(String id) => [
     ..._delete(Types.list, id),
-    for (final e in entries(id)) ..._delete(Types.entry, e.id),
+    for (final e in entries(id)) ...[
+      ..._keepNote(e.articleId),
+      ..._delete(Types.entry, e.id),
+    ],
   ];
 
   /// Setzt einen Artikel auf die Liste. Steht er schon darauf (oder stand
@@ -656,7 +705,6 @@ class Group {
     String articleId, {
     num? quantity,
     String? unit,
-    String? note,
   }) {
     final a = article(articleId);
     final id = ListEntry.entryId(listId, articleId);
@@ -669,7 +717,6 @@ class Group {
       'unit': unit ?? a?.defaultUnit,
       'packSize': a?.packSize,
       'packUnit': a?.packUnit,
-      'note': note,
       'price': null,
       'basePrice': null,
       'checked': false,
@@ -679,7 +726,7 @@ class Group {
   }
 
   /// Ändert einzelne Felder eines Eintrags (`quantity`, `unit`, `packSize`,
-  /// `packUnit`, `note`, `price`, `basePrice`).
+  /// `packUnit`, `price`, `basePrice`).
   List<Change> updateEntry(
     String listId,
     String articleId,
@@ -702,6 +749,7 @@ class Group {
         ..._write(Types.article, articleId, {
           'autoDismissed': now().millisecondsSinceEpoch,
         }),
+      ..._keepNote(articleId),
       ..._delete(Types.entry, id),
     ];
   }
@@ -744,7 +792,9 @@ class Group {
           ).changes,
         );
       }
-      changes.addAll(_delete(Types.entry, e.id));
+      changes
+        ..addAll(_keepNote(e.articleId))
+        ..addAll(_delete(Types.entry, e.id));
     }
     return changes;
   }

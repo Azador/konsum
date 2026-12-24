@@ -65,16 +65,14 @@ void main() {
       ...r.changes,
       ...session.group.addToList(state.currentListId!, r.id),
     ]);
-    session.applyPrivate(
-      session.private.setNote('${state.currentListId}/${r.id}', 'laktosefrei'),
-    );
+    session.applyPrivate(session.private.setNote(r.id, 'laktosefrei'));
     await tester.runAsync(session.save);
 
     final again = (await tester.runAsync(() => AppState.load(store)))!;
     expect(again.node, state.node);
     final g = again.currentGroup!;
     expect(g.group.entries(again.currentListId!).single.articleId, r.id);
-    expect(g.private.note('${again.currentListId}/${r.id}'), 'laktosefrei');
+    expect(g.private.note(r.id), 'laktosefrei');
     expect(g.outbox.pending, isEmpty, reason: 'lokale Gruppe, keine Outbox');
   });
 
