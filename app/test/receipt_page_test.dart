@@ -53,7 +53,132 @@ Future<Uint8List> _photo() async {
   return png!.buffer.asUint8List();
 }
 
+const _jamBon = '''
+Frischmarkt
+Hauptstr. 1
+MARMELADE ERDBEER       1,99 € B
+MARMELADE KIRSCH        2,09 € B
+MARMELADE APRIKOSE      2,19 € B
+MARMELADE HIMBEER       2,29 € B
+KNUSPERTRAUM            1,00 € B
+KNUSPERWOLKE            1,50 € B
+Summe                  11,06 €
+''';
+
+/// Öffnet die Seite und wartet, bis [last] gelesen ist.
+Future<void> _open(
+  WidgetTester tester,
+  AppState state,
+  String bon,
+  String last,
+) async {
+  final photo = (await tester.runAsync(_photo))!;
+  await tester.pumpWidget(KonsumApp(state: state));
+  tester
+      .state<NavigatorState>(find.byType(Navigator).first)
+      .push(
+        MaterialPageRoute<void>(
+          builder: (_) => ReceiptPage(
+            session: state.currentGroup!,
+            engine: _FakeOcr(bon),
+            photo: photo,
+          ),
+        ),
+      );
+  for (var i = 0; i < 600 && find.text(last).evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+  }
+}
+
 void main() {
+  testWidgets('Mehrere Sorten, neuer Artikel, Rest vom Zettel', (tester) async {
+    tester.view
+      ..physicalSize = const Size(800, 1600)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = (await tester.runAsync(
+      () => AppState.load(MemoryStore(), random: math.Random(1)),
+    ))!;
+    final session = state.currentGroup!;
+    final group = session.group;
+    final list = state.currentListId!;
+    final jam = group.createArticle('Marmelade', defaultUnit: Units.pack);
+    final butter = group.createArticle('Butter');
+    session
+      ..apply(jam.changes)
+      ..apply(butter.changes);
+    for (final (id, n) in [(jam.id, 3), (butter.id, 1)]) {
+      session
+        ..apply(group.addToList(list, id, quantity: n))
+        ..apply(group.setChecked(list, id, true));
+    }
+    final before = group.articles.length;
+    await _open(tester, state, _jamBon, 'KNUSPERWOLKE');
+
+    expect(find.text('→ Marmelade'), findsNWidgets(4));
+    expect(find.text('zusammen 4 Packungen (Zettel: 3)'), findsNWidgets(4));
+    // Unerkanntes bekommt nichts vom Zettel angedichtet.
+    expect(find.text('→ nicht zugeordnet'), findsNWidgets(2));
+    expect(find.text('Vom Zettel noch ohne Bonzeile: Butter'), findsOneWidget);
+
+    // Neuer Artikel, Name mit dem Bontext vorbelegt.
+    await tester.tap(find.text('KNUSPERTRAUM'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vom Zettel, noch offen'), findsOneWidget);
+    expect(find.text('Schon zugeordnet'), findsOneWidget);
+    await tester.tap(find.text('Neuer Artikel …'));
+    await tester.pumpAndSettle();
+    final field = find.widgetWithText(TextField, 'KNUSPERTRAUM');
+    expect(field, findsOneWidget);
+    await tester.enterText(field, 'Kekse');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('→ Kekse (neu)'), findsOneWidget);
+    expect(find.text('nicht auf dem Zettel'), findsOneWidget);
+    expect(group.articles.length, before); // noch nicht angelegt
+
+    // Denselben neuen Artikel einer zweiten Zeile zuordnen.
+    await tester.tap(find.text('KNUSPERWOLKE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Kekse (neu)'));
+    await tester.pumpAndSettle();
+    expect(find.text('→ Kekse (neu)'), findsNWidgets(2));
+
+    await tester.tap(find.text('6 übernehmen'));
+    await tester.pumpAndSettle();
+    expect(group.articles.length, before + 1);
+    final cookies = group.articles.singleWhere((a) => a.name == 'Kekse');
+    expect(group.lastPrice(cookies.id)!.cents, 250);
+    expect(group.purchasesOf(articleId: cookies.id).single.amount!.quantity, 2);
+    final entry = group.entries(list).singleWhere((e) => e.articleId == jam.id);
+    expect(entry.quantity, 4);
+    expect(entry.price, 856);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('Abbrechen legt keinen neuen Artikel an', (tester) async {
+    final state = (await tester.runAsync(
+      () => AppState.load(MemoryStore(), random: math.Random(1)),
+    ))!;
+    final group = state.currentGroup!.group;
+    final before = group.articles.length;
+    await _open(tester, state, _bon, 'PFAND');
+    await tester.tap(find.text('OA ORIGINAL SCHEIB'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Neuer Artikel …'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('→ OA ORIGINAL SCHEIB (neu)'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(group.articles.length, before);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('Bon lesen, zuordnen, Preise übernehmen', (tester) async {
     final state = (await tester.runAsync(
       () => AppState.load(MemoryStore(), random: math.Random(1)),
@@ -91,7 +216,7 @@ void main() {
     // Laden aus dem Bonkopf erkannt.
     expect(find.text('Frischmarkt'), findsWidgets);
     expect(find.text('→ Milch'), findsOneWidget);
-    expect(find.text('→ Artikel wählen …'), findsNWidgets(2));
+    expect(find.text('→ nicht zugeordnet'), findsNWidgets(2));
 
     // Käse von Hand zuordnen, Pfand immer ignorieren.
     await tester.tap(find.text('OA ORIGINAL SCHEIB'));

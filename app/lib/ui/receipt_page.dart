@@ -36,6 +36,12 @@ class ReceiptPage extends StatefulWidget {
   State<ReceiptPage> createState() => _ReceiptPageState();
 }
 
+/// Neuer Artikel, der erst beim Übernehmen angelegt wird.
+class _NewArticle {
+  _NewArticle(this.name);
+  final String name;
+}
+
 class _Row {
   _Row(this.line, this.match)
     : articleId = match.articleId,
@@ -45,8 +51,16 @@ class _Row {
   final ReceiptLine line;
   ReceiptMatch match;
   String? articleId;
+
+  /// Statt [articleId]: noch nicht angelegter Artikel. Zeilen desselben
+  /// neuen Artikels teilen sich das Objekt.
+  _NewArticle? create;
   bool ignore;
   bool take;
+
+  /// Zugeordneter Artikel (ID oder [_NewArticle]), wenn die Zeile übernommen
+  /// wird; sonst null.
+  Object? get assigned => take && !ignore ? articleId ?? create : null;
 
   /// Von Hand geändert: bei Ladenwechsel nicht neu vorschlagen.
   bool touched = false;
@@ -163,32 +177,64 @@ class _ReceiptPageState extends State<ReceiptPage> {
   );
 
   /// Vorschläge neu berechnen (z. B. nach Ladenwechsel), außer für von Hand
-  /// geänderte Zeilen.
+  /// geänderte Zeilen. Erst die sicheren; die übrigen Zeilen bekommen dann
+  /// keinen Artikel mehr, der schon vergeben ist.
   void _rematch() {
     final m = _matcher;
-    for (final r in _rows) {
-      r.match = m.match(r.line);
-      if (r.touched) continue;
+    void suggest(_Row r, Set<String> taken) {
+      r.match = m.match(r.line, taken: taken);
+      if (r.touched) return;
       r.articleId = r.match.articleId;
       r.ignore = r.match.ignore;
       r.take = r.match.confident;
     }
+
+    for (final r in _rows) {
+      suggest(r, const {});
+    }
+    final taken = {for (final r in _rows) ?_takenId(r)};
+    for (final r in _rows) {
+      if (!r.match.confident) suggest(r, taken);
+    }
+  }
+
+  static String? _takenId(_Row r) => r.assigned == null ? null : r.articleId;
+
+  /// Artikel dieses Einkaufs, denen noch keine Bonzeile zugeordnet ist.
+  List<Article> _openArticles() {
+    final taken = {for (final r in _rows) ?_takenId(r)};
+    return [
+      for (final id in _group.receiptTrip(listId: _listId))
+        if (!taken.contains(id)) ?_group.article(id),
+    ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
   void _apply() {
+    final changes = <Change>[];
+    // Neue Artikel jetzt anlegen, jeden nur einmal.
+    final created = <_NewArticle, String>{};
+    String? articleOf(_Row r) {
+      if (r.ignore) return null;
+      final n = r.create;
+      if (n == null) return r.articleId;
+      return created.putIfAbsent(n, () {
+        final a = _group.createArticle(n.name);
+        changes.addAll(a.changes);
+        return a.id;
+      });
+    }
+
     final lines = [
       for (final r in _rows)
-        if (r.take && r.line.cents != null && (r.ignore || r.articleId != null))
+        if (r.line.cents != null && r.take && (r.ignore || r.assigned != null))
           ReceiptAssignment.of(
             r.line,
-            articleId: r.ignore ? null : r.articleId,
+            articleId: articleOf(r),
             ignore: r.ignore,
           ),
     ];
-    final changes = _group.applyReceipt(
-      lines,
-      shopId: _shopId,
-      listId: _listId,
+    changes.addAll(
+      _group.applyReceipt(lines, shopId: _shopId, listId: _listId),
     );
     widget.session.apply(changes);
     final prices = lines.where((l) => !l.ignore).length;
@@ -200,9 +246,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
   @override
   Widget build(BuildContext context) {
     final receipt = _receipt;
-    final taken = _rows.where(
-      (r) => r.take && !r.ignore && r.articleId != null,
-    );
+    final taken = _rows.where((r) => r.assigned != null);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Kassenbon (Test)'),
@@ -275,6 +319,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
             theme.colorScheme.error,
             'Positionen ${formatCents(sum)} · Bon ${formatCents(total)}',
           );
+    final open = _openArticles();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Column(
@@ -303,9 +348,58 @@ class _ReceiptPageState extends State<ReceiptPage> {
               ),
             ],
           ),
+          if (open.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Vom Zettel noch ohne Bonzeile: '
+              '${open.map((a) => a.name).join(', ')}',
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
         ],
       ),
     );
+  }
+
+  /// Hinweis unter einer zugeordneten Zeile: abweichende Menge oder nicht
+  /// auf dem Zettel. Null, wenn nichts Besonderes ist.
+  String? _hint(_Row r) {
+    final target = r.assigned;
+    if (target == null) return null;
+    final same = [
+      for (final o in _rows)
+        if (o.assigned == target) ReceiptAssignment.of(o.line),
+    ];
+    final count = ReceiptTotal.of(same).count;
+    final article = r.articleId == null ? null : _group.article(r.articleId!);
+    final listId = _listId;
+    final entry = listId == null || article == null
+        ? null
+        : _group
+              .entries(listId)
+              .where((e) => e.articleId == article.id)
+              .firstOrNull;
+    // Schon aufgeräumt: Menge aus dem Kauf.
+    final trip = _group.receiptTrip(listId: listId);
+    final amount =
+        entry?.effectiveAmount ??
+        (article != null && trip.contains(article.id)
+            ? _group.purchasesOf(articleId: article.id).firstOrNull?.amount
+            : null);
+    final unit = amount?.unit ?? article?.defaultUnit ?? Units.pack;
+    final planned = Units.isCount(unit) ? amount?.quantity : null;
+    return [
+      if (count != null &&
+          (same.length > 1 || (planned != null && planned != count)))
+        '${same.length > 1 ? 'zusammen ' : ''}'
+            '${formatQuantity(count, Units.isCount(unit) ? unit : Units.pack)}'
+            '${planned == null ? '' : ' (Zettel: ${formatQuantity(planned, null)})'}',
+      if (entry != null && !entry.checked)
+        'auf dem Zettel nicht abgehakt'
+      // Ohne erkennbaren Einkauf wäre das bei jeder Zeile zu lesen.
+      else if (entry == null && trip.isNotEmpty && !trip.contains(article?.id))
+        'nicht auf dem Zettel',
+    ].join(' · ').nullIfEmpty;
   }
 
   Widget _rowTile(_Row r) {
@@ -318,8 +412,11 @@ class _ReceiptPageState extends State<ReceiptPage> {
     if (r.ignore) {
       target = 'wird ignoriert';
       targetStyle = TextStyle(color: muted, fontStyle: FontStyle.italic);
+    } else if (r.create case final n?) {
+      target = '${n.name} (neu)';
+      targetStyle = const TextStyle(fontWeight: FontWeight.w500);
     } else if (article == null) {
-      target = 'Artikel wählen …';
+      target = 'nicht zugeordnet';
       targetStyle = TextStyle(color: muted);
     } else {
       target = r.match.confident || r.touched
@@ -334,6 +431,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
         ? '${formatQuantity(line.quantity, null)} × '
               '${formatCents(line.unitCents!)}'
         : null;
+    final hint = _hint(r);
     return ListTile(
       leading: Checkbox(
         value: r.take,
@@ -346,7 +444,17 @@ class _ReceiptPageState extends State<ReceiptPage> {
         line.text,
         style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
       ),
-      subtitle: Text('→ $target', style: targetStyle),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('→ $target', style: targetStyle),
+          if (hint != null)
+            Text(
+              hint,
+              style: theme.textTheme.bodySmall?.copyWith(color: muted),
+            ),
+        ],
+      ),
       trailing: InkWell(
         onTap: () => _editPrice(r),
         child: Column(
@@ -380,29 +488,37 @@ class _ReceiptPageState extends State<ReceiptPage> {
   }
 
   Future<void> _choose(_Row r) async {
+    final others = {
+      for (final o in _rows)
+        if (o != r) ?o.assigned,
+    };
     final result = await showDialog<_Choice>(
       context: context,
       builder: (_) => _ArticleChooser(
         group: _group,
         line: r.line,
         matcher: _matcher,
-        current: r.articleId,
+        current: r.create ?? r.articleId,
+        open: {for (final a in _openArticles()) a.id},
+        taken: others.whereType<String>().toSet(),
+        created: others.whereType<_NewArticle>().toList(),
       ),
     );
     if (result == null || !mounted) return;
-    var articleId = result.articleId;
-    if (result.create != null) {
-      final created = _group.createArticle(result.create!);
-      widget.session.apply(created.changes);
-      articleId = created.id;
-    }
     setState(() {
       r.touched = true;
       r.ignore = result.ignore;
-      r.articleId = result.ignore ? null : articleId;
-      r.take = result.ignore || articleId != null;
+      r.articleId = result.articleId;
+      r.create = result.create;
+      r.take = result.ignore || (result.articleId ?? result.create) != null;
+      // Der Artikel ist jetzt vergeben: unsichere Vorschläge anpassen.
+      _rematch();
     });
   }
+}
+
+extension on String {
+  String? get nullIfEmpty => isEmpty ? null : this;
 }
 
 class _Start extends StatelessWidget {
@@ -605,24 +721,35 @@ class _Choice {
 
   final String? articleId;
   final bool ignore;
-
-  /// Name eines neuen Artikels.
-  final String? create;
+  final _NewArticle? create;
 }
 
-/// Artikel für eine Bonzeile wählen; passende zuerst.
+/// Artikel für eine Bonzeile wählen oder neu anlegen, in Gruppen: passt zum
+/// Namen, vom Zettel noch offen, schon zugeordnet, alle weiteren.
 class _ArticleChooser extends StatefulWidget {
   const _ArticleChooser({
     required this.group,
     required this.line,
     required this.matcher,
     required this.current,
+    required this.open,
+    required this.taken,
+    required this.created,
   });
 
   final Group group;
   final ReceiptLine line;
   final ReceiptMatcher matcher;
-  final String? current;
+
+  /// Bisherige Wahl: Artikel-ID oder [_NewArticle].
+  final Object? current;
+
+  /// Artikel des Einkaufs ohne Bonzeile.
+  final Set<String> open;
+
+  /// Anderen Zeilen zugeordnete Artikel, vorhandene und neue.
+  final Set<String> taken;
+  final List<_NewArticle> created;
 
   @override
   State<_ArticleChooser> createState() => _ArticleChooserState();
@@ -631,19 +758,18 @@ class _ArticleChooser extends StatefulWidget {
 class _ArticleChooserState extends State<_ArticleChooser> {
   final _query = TextEditingController();
 
-  late final List<(Article, double)> _ranked = () {
+  late final List<Article> _articles = [...widget.group.articles]
+    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  /// Passende Artikel, beste zuerst.
+  late final List<Article> _fitting = () {
     final m = widget.matcher;
-    final list = [
-      for (final a in widget.group.articles)
-        (a, m.score(widget.line, a.id, [a.name])),
-    ];
-    list.sort((x, y) {
-      final c = y.$2.compareTo(x.$2);
-      return c != 0
-          ? c
-          : x.$1.name.toLowerCase().compareTo(y.$1.name.toLowerCase());
-    });
-    return list;
+    final scores = {
+      for (final a in _articles)
+        if (m.fits(widget.line, a.id)) a: m.score(widget.line, a.id),
+    };
+    return scores.keys.toList()
+      ..sort((a, b) => scores[b]!.compareTo(scores[a]!));
   }();
 
   @override
@@ -652,13 +778,66 @@ class _ArticleChooserState extends State<_ArticleChooser> {
     super.dispose();
   }
 
+  /// Neuer Artikel. Gibt es den Namen schon, ist dieser Artikel gemeint.
+  Future<void> _create() async {
+    final query = _query.text.trim();
+    final name = query.isNotEmpty
+        ? query
+        : await promptText(
+            context,
+            title: 'Neuer Artikel',
+            initial: widget.line.text,
+          );
+    if (name == null || !mounted) return;
+    bool same(String other) => other.toLowerCase() == name.toLowerCase();
+    final existing = _articles.where((a) => same(a.name)).firstOrNull;
+    Navigator.pop(
+      context,
+      existing != null
+          ? _Choice(articleId: existing.id)
+          : _Choice(
+              create:
+                  widget.created.where((n) => same(n.name)).firstOrNull ??
+                  _NewArticle(name),
+            ),
+    );
+  }
+
+  Widget _title(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.labelLarge
+          ?.copyWith(color: Theme.of(context).colorScheme.primary),
+    ),
+  );
+
+  Widget _tile(Article a) => ListTile(
+    title: Text(a.name),
+    selected: a.id == widget.current,
+    onTap: () => Navigator.pop(context, _Choice(articleId: a.id)),
+  );
+
   @override
   Widget build(BuildContext context) {
-    final q = _query.text.trim().toLowerCase();
-    final shown = [
-      for (final (a, _) in _ranked)
-        if (q.isEmpty || a.name.toLowerCase().contains(q)) a,
-    ];
+    final query = _query.text.trim();
+    final q = query.toLowerCase();
+    bool found(String name) => q.isEmpty || name.toLowerCase().contains(q);
+
+    final fitting = _fitting.where((a) => found(a.name)).toList();
+    final open = <Article>[];
+    final taken = <Article>[];
+    final rest = <Article>[];
+    for (final a in _articles) {
+      if (!found(a.name) || _fitting.contains(a)) continue;
+      (widget.open.contains(a.id)
+              ? open
+              : widget.taken.contains(a.id)
+              ? taken
+              : rest)
+          .add(a);
+    }
+    final created = widget.created.where((n) => found(n.name)).toList();
     return AlertDialog(
       title: Text(
         widget.line.text,
@@ -685,22 +864,37 @@ class _ArticleChooserState extends State<_ArticleChooser> {
             Expanded(
               child: ListView(
                 children: [
-                  if (q.isNotEmpty)
-                    ListTile(
-                      leading: const Icon(Icons.add),
-                      title: Text('Neuer Artikel „${_query.text.trim()}“'),
-                      onTap: () => Navigator.pop(
-                        context,
-                        _Choice(create: _query.text.trim()),
+                  ListTile(
+                    leading: const Icon(Icons.add),
+                    title: Text(
+                      query.isEmpty
+                          ? 'Neuer Artikel …'
+                          : 'Neuer Artikel „$query“',
+                    ),
+                    onTap: _create,
+                  ),
+                  if (fitting.isNotEmpty) ...[
+                    _title('Passt zum Namen'),
+                    for (final a in fitting) _tile(a),
+                  ],
+                  if (open.isNotEmpty) ...[
+                    _title('Vom Zettel, noch offen'),
+                    for (final a in open) _tile(a),
+                  ],
+                  if (taken.isNotEmpty || created.isNotEmpty) ...[
+                    _title('Schon zugeordnet'),
+                    for (final n in created)
+                      ListTile(
+                        title: Text('${n.name} (neu)'),
+                        selected: n == widget.current,
+                        onTap: () => Navigator.pop(context, _Choice(create: n)),
                       ),
-                    ),
-                  for (final a in shown)
-                    ListTile(
-                      title: Text(a.name),
-                      selected: a.id == widget.current,
-                      onTap: () =>
-                          Navigator.pop(context, _Choice(articleId: a.id)),
-                    ),
+                    for (final a in taken) _tile(a),
+                  ],
+                  if (rest.isNotEmpty) ...[
+                    _title('Weitere Artikel'),
+                    for (final a in rest) _tile(a),
+                  ],
                 ],
               ),
             ),

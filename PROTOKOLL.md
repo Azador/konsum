@@ -431,6 +431,8 @@ Grundlage für Vorschläge (häufig gekaufte Artikel zuerst) und wiederkehrende
 Artikel. Käufe verfallen nach der Aufbewahrungsfrist (siehe `settings`) und
 lassen sich löschen (`_deleted`). Käufe älterer Versionen haben keine Menge
 und kein `unit`; sie zählen für Vorschläge, nicht für den Verbrauch.
+Ein Kauf kann auch aus einem Kassenbon stammen, ohne dass der Artikel auf
+der Liste stand; `listId` ist dann die Liste, die beim Erfassen offen war.
 
 ### Wiederkehrende Artikel (Automatik)
 

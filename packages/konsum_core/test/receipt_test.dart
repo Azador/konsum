@@ -203,6 +203,22 @@ Zu Zahlen                           46,99
       expect(m.match(line('STEINOFEN PIZ')).articleId, pizza);
     });
 
+    test('Einkauf allein ohne passenden Namen ergibt keinen Vorschlag', () {
+      final m = ReceiptMatcher(g, shopId: shop, trip: {milk, cheese, pizza});
+      expect(m.match(line('HARRY SAMMY SANDW')).articleId, isNull);
+      expect(m.fits(line('HARRY SAMMY SANDW'), pizza), isFalse);
+    });
+
+    test('vergebener Artikel nur noch, wenn er sicher passt', () {
+      final jam = g.createArticle('Marmelade Erdbeer Himbeer').id;
+      final m = ReceiptMatcher(g, shopId: shop);
+      final unsure = line('MARMELADE KIRSCH');
+      expect(m.match(unsure).articleId, jam);
+      expect(m.match(unsure).confident, isFalse);
+      expect(m.match(unsure, taken: {jam}).articleId, isNull);
+      expect(m.match(line('MARMELADE ERDBEER'), taken: {jam}).articleId, jam);
+    });
+
     test('Artikel löschen vergisst seine Bonnamen', () {
       g.learnReceiptName('OA ORIGINAL SCHEIB', cheese, shopId: shop);
       g.deleteArticle(cheese);
@@ -333,6 +349,83 @@ Zu Zahlen                           46,99
       expect(p.shopId, shop);
       final names = {for (final n in g.receiptNames()) n.text: n.articleId};
       expect(names, {'JT BIO MIL.3,8% 1L': milk, 'PFAND': null});
+    });
+
+    ReceiptAssignment jamLine(String text, {num? quantity, String? id}) =>
+        ReceiptAssignment(
+          text: text,
+          cents: 200,
+          quantity: quantity,
+          articleId: id ?? ham,
+        );
+
+    test('vier Sorten auf einen Eintrag mit drei Packungen', () {
+      g.addToList(list, ham, quantity: 3);
+      g.setChecked(list, ham, true);
+      g.applyReceipt(
+        [for (final s in 'ABCD'.split('')) jamLine('SORTE $s')],
+        shopId: shop,
+        listId: list,
+      );
+      final e = g.entries(list).single;
+      expect(e.quantity, 4);
+      expect(e.price, 800);
+      expect(g.purchases, isEmpty); // erst beim Aufräumen
+    });
+
+    test('Zeilen mit und ohne Menge; einzelne Zeile lässt Menge offen', () {
+      expect(
+        ReceiptTotal.of([jamLine('A', quantity: 2), jamLine('B')]).count,
+        3,
+      );
+      expect(ReceiptTotal.of([jamLine('A')]).count, isNull);
+      final mixed = ReceiptTotal.of([
+        jamLine('A', quantity: 0.5),
+        jamLine('B'),
+      ]);
+      expect(mixed.count, isNull);
+      expect(mixed.weightKg, isNull);
+    });
+
+    test('nicht auf der Liste: Kauf wird verbucht, auch zweimal nur einer', () {
+      for (var i = 0; i < 2; i++) {
+        g.applyReceipt([jamLine('BRESAOLA')], shopId: shop, listId: list);
+        clock += 60 * 1000;
+      }
+      final p = g.purchasesOf(articleId: ham).single;
+      expect(p.amount!.quantity, 1);
+      expect(p.amount!.unit, Units.pack);
+      expect(p.listId, list);
+      expect(p.shopId, shop);
+      expect(g.priceHistory(articleId: ham).length, 1);
+    });
+
+    test('noch auf der Liste, nicht abgehakt: nur der Preis', () {
+      g.addToList(list, ham, quantity: 1);
+      g.applyReceipt([jamLine('BRESAOLA')], shopId: shop, listId: list);
+      expect(g.purchases, isEmpty);
+      expect(g.lastPrice(ham)!.cents, 200);
+    });
+
+    test('nachgereichter Bon legt keinen zweiten Kauf an', () {
+      g.addToList(list, ham, quantity: 1);
+      g.setChecked(list, ham, true);
+      g.clearChecked(list, shopId: shop);
+      clock += 2 * 24 * 3600 * 1000;
+      g.applyReceipt([jamLine('BRESAOLA')], shopId: shop, listId: list);
+      expect(g.purchases.length, 1);
+      clock += 7 * 24 * 3600 * 1000;
+      g.applyReceipt([jamLine('BRESAOLA')], shopId: shop, listId: list);
+      expect(g.purchases.length, 2);
+    });
+
+    test('zwei Läden am selben Tag überschreiben sich nicht', () {
+      final second = g.createShop('Kaufmarkt').id;
+      g.applyReceipt([jamLine('BRESAOLA')], shopId: shop, listId: list);
+      clock += 3600 * 1000;
+      g.applyReceipt([jamLine('BRESAOLA')], shopId: second, listId: list);
+      expect(g.purchases.length, 2);
+      expect(g.priceHistory(articleId: ham).length, 2);
     });
   });
 }

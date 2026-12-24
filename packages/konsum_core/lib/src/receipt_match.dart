@@ -7,6 +7,9 @@
 ///    hat meist den langen Namen samt Marke), als Wort oder Wortanfang,
 /// 3. Artikel dieses Einkaufs (abgehakt oder gerade gekauft),
 /// 4. Preis passt zum zuletzt bezahlten.
+///
+/// 3 und 4 bestätigen nur einen Namen, der wenigstens teilweise passt. Allein
+/// zählen sie nicht: Auf dem Bon steht auch, was nicht auf der Liste war.
 library;
 
 import 'group.dart';
@@ -148,7 +151,16 @@ class ReceiptMatcher {
       ],
   };
 
-  ReceiptMatch match(ReceiptLine line) {
+  /// Ab hier passt ein Name gut genug, um den Artikel anzubieten.
+  static const _minScore = 0.3;
+
+  /// Ab hier passt ein Name so weit, dass Einkauf und Preis ihn bestätigen.
+  static const _minName = 0.2;
+
+  /// Vorschlag für [line]. Artikel in [taken] gehören schon zu anderen
+  /// Zeilen; sie werden nur noch vorgeschlagen, wenn sie sicher passen
+  /// (mehrere Sorten desselben Artikels).
+  ReceiptMatch match(ReceiptLine line, {Set<String> taken = const {}}) {
     final learned = _lookup(line.text);
     if (learned != null) {
       final id = learned.articleId;
@@ -159,29 +171,34 @@ class ReceiptMatcher {
     }
     String? best;
     var bestScore = 0.0;
-    for (final e in _texts.entries) {
-      final s = score(line, e.key, e.value);
+    for (final id in _texts.keys) {
+      final s = score(line, id);
+      if (s < ReceiptMatch.threshold && taken.contains(id)) continue;
       if (s > bestScore) {
-        best = e.key;
+        best = id;
         bestScore = s;
       }
     }
-    return bestScore < 0.3
+    return bestScore < _minScore
         ? const ReceiptMatch()
         : ReceiptMatch(articleId: best, score: bestScore);
   }
 
-  /// Punkte für Artikel [articleId] mit den Namen [texts].
-  double score(ReceiptLine line, String articleId, List<String> texts) {
+  /// Ob der Name des Artikels zur Zeile passt (oder so gelernt ist).
+  bool fits(ReceiptLine line, String articleId) =>
+      score(line, articleId) >= _minScore ||
+      _lookup(line.text)?.articleId == articleId;
+
+  /// Punkte für Artikel [articleId]; 0, wenn der Name gar nicht passt.
+  double score(ReceiptLine line, String articleId) {
     var s = 0.0;
-    for (final t in texts) {
+    for (final t in _texts[articleId] ?? const <String>[]) {
       final n = receiptNameScore(line.text, t);
       if (n > s) s = n;
     }
-    final inTrip = trip.contains(articleId);
-    if (inTrip) s += 0.3;
-    // Der Preis allein trifft zu oft zufällig; er zählt nur als Bestätigung.
-    if (s > 0.2 && line.cents != null) {
+    if (s <= _minName) return 0;
+    if (trip.contains(articleId)) s += 0.3;
+    if (line.cents != null) {
       final last = group.lastPrice(articleId, shopId: shopId);
       if (last != null) {
         final lastUnit = last.cents / (last.quantity ?? 1);
@@ -273,10 +290,49 @@ class ReceiptAssignment {
   final bool ignore;
 }
 
+/// Mehrere Bonzeilen desselben Artikels zusammengezählt.
+class ReceiptTotal {
+  const ReceiptTotal._(this.cents, this.count, this.weightKg);
+
+  factory ReceiptTotal.of(Iterable<ReceiptAssignment> lines) {
+    final cents = lines.fold(0, (s, l) => s + l.cents);
+    final qs = [for (final l in lines) l.quantity];
+    // Eine einzelne Zeile ohne Menge lässt die Menge offen (es gilt die der
+    // Liste). Bei mehreren Zeilen steht jede ohne Menge für ein Stück.
+    if (qs.every((q) => q == null) && qs.length < 2) {
+      return ReceiptTotal._(cents, null, null);
+    }
+    if (qs.every((q) => q == null || q == q.roundToDouble())) {
+      return ReceiptTotal._(
+        cents,
+        qs.fold<num>(0, (s, q) => s + (q ?? 1)).round(),
+        null,
+      );
+    }
+    return ReceiptTotal._(
+      cents,
+      null,
+      qs.contains(null) ? null : qs.fold<num>(0, (s, q) => s + q!),
+    );
+  }
+
+  final int cents;
+
+  /// Stückzahl; null bei Gewicht oder wenn sie nicht auf dem Bon steht.
+  final int? count;
+  final num? weightKg;
+}
+
+bool _sameShop(String? a, String? b) => a == null || b == null || a == b;
+
 /// Kassenbon auf die Daten der Gruppe anwenden.
 extension ReceiptGroup on Group {
   /// Wie lange nach dem Aufräumen ein Kauf noch zum Bon gehört.
   static const tripWindow = Duration(hours: 12);
+
+  /// So lange nach einem Kauf legt ein Bon keinen weiteren an: Er ist dann
+  /// eher ein nachgereichter Bon desselben Einkaufs als ein neuer Einkauf.
+  static const lateReceiptWindow = Duration(days: 3);
 
   /// Artikel dieses Einkaufs: abgehakt auf [listId] oder gerade gekauft.
   Set<String> receiptTrip({String? listId}) {
@@ -291,6 +347,7 @@ extension ReceiptGroup on Group {
   }
 
   /// Übernimmt die Preise und lernt die Zuordnungen (siehe [ReceiptMatcher]).
+  /// Was nicht auf der Liste stand, wird zusätzlich als Kauf verbucht.
   List<Change> applyReceipt(
     List<ReceiptAssignment> lines, {
     String? shopId,
@@ -318,15 +375,7 @@ extension ReceiptGroup on Group {
     }
     final since = now().subtract(tripWindow).millisecondsSinceEpoch;
     for (final MapEntry(key: articleId, value: ls) in byArticle.entries) {
-      final cents = ls.fold(0, (s, l) => s + l.cents);
-      final qs = [for (final l in ls) l.quantity];
-      final allCounts = qs.every((q) => q != null && q == q.roundToDouble());
-      final count = allCounts
-          ? qs.fold<num>(0, (s, q) => s + q!).round()
-          : null;
-      final weightKg = !allCounts && qs.every((q) => q != null)
-          ? qs.fold<num>(0, (s, q) => s + q!)
-          : null;
+      final ReceiptTotal(:cents, :count, :weightKg) = ReceiptTotal.of(ls);
 
       final entry = listId == null
           ? null
@@ -346,13 +395,14 @@ extension ReceiptGroup on Group {
       }
 
       final bought = purchasesOf(articleId: articleId)
-          .where((p) => p.millis >= since)
+          .where((p) => p.millis >= since && _sameShop(p.shopId, shopId))
           .toList();
       if (bought.isNotEmpty) {
         final p = bought.first; // neuester
         // Den beim Aufräumen geschätzten Preis ersetzen.
         for (final old in priceHistory(articleId: articleId)) {
-          if (old.millis >= p.millis - 60 * 1000) {
+          if (old.millis >= p.millis - 60 * 1000 &&
+              _sameShop(old.shopId, shopId ?? p.shopId)) {
             changes.addAll(deletePrice(old.id));
           }
         }
@@ -385,6 +435,38 @@ extension ReceiptGroup on Group {
       final countUnit = Units.isCount(a.defaultUnit)
           ? a.defaultUnit ?? Units.pack
           : Units.pack;
+      // Steht der Artikel noch auf einer Liste, entsteht der Kauf erst dort
+      // beim Aufräumen.
+      final purchaseList = listId ?? lists.firstOrNull?.id;
+      final onList = lists.any(
+        (l) => entries(l.id).any((e) => e.articleId == articleId),
+      );
+      final late = now().subtract(lateReceiptWindow).millisecondsSinceEpoch;
+      final alreadyBought = purchasesOf(articleId: articleId)
+          .any((p) => p.millis >= late && _sameShop(p.shopId, shopId));
+      if (purchaseList != null && !onList && !alreadyBought) {
+        final countable =
+            count != null ||
+            (weightKg == null && Units.isCount(a.defaultUnit ?? Units.pack));
+        changes.addAll(
+          recordPurchase(
+            articleId,
+            purchaseList,
+            countable
+                ? Amount(
+                    quantity: count ?? 1,
+                    unit: countUnit,
+                    packSize: a.packSize,
+                    packUnit: a.packUnit,
+                  )
+                : Amount(
+                    quantity: weightKg,
+                    unit: weightKg != null ? Units.kilogram : a.defaultUnit,
+                  ),
+            shopId: shopId,
+          ),
+        );
+      }
       changes.addAll(
         recordPrice(
           articleId,

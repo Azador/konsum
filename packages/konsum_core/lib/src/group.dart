@@ -763,21 +763,10 @@ class Group {
   List<Change> clearChecked(String listId, {String? shopId}) {
     final changes = <Change>[];
     for (final e in entries(listId).where((e) => e.checked)) {
-      final millis = clock.tick().millis;
       final amount = e.effectiveAmount;
-      final unit = amount.unit ?? Units.pack;
-      final count = Units.isCount(unit);
+      final count = Units.isCount(amount.unit ?? Units.pack);
       changes.addAll(
-        _write(Types.purchase, _newId(), {
-          'articleId': e.articleId,
-          'listId': listId,
-          'millis': millis,
-          'shopId': shopId,
-          'quantity': amount.quantity,
-          'unit': unit,
-          'packSize': count ? amount.packSize : null,
-          'packUnit': count && amount.packSize != null ? amount.packUnit : null,
-        }),
+        recordPurchase(e.articleId, listId, amount, shopId: shopId),
       );
       if (estimatedPrice(e, shopId: shopId) case final cents?) {
         changes.addAll(
@@ -797,6 +786,27 @@ class Group {
         ..addAll(_delete(Types.entry, e.id));
     }
     return changes;
+  }
+
+  /// Verbucht einen Kauf. [listId] ist die Liste, zu der er gehört.
+  List<Change> recordPurchase(
+    String articleId,
+    String listId,
+    Amount amount, {
+    String? shopId,
+  }) {
+    final unit = amount.unit ?? Units.pack;
+    final count = Units.isCount(unit);
+    return _write(Types.purchase, _newId(), {
+      'articleId': articleId,
+      'listId': listId,
+      'millis': clock.tick().millis,
+      'shopId': shopId,
+      'quantity': amount.quantity,
+      'unit': unit,
+      'packSize': count ? amount.packSize : null,
+      'packUnit': count && amount.packSize != null ? amount.packUnit : null,
+    });
   }
 
   /// Trägt einen Preis in die Historie ein.
